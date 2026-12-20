@@ -96,3 +96,11 @@ def test_folder_without_role_json_uses_drafts(role):
     lc.log_role(role)
     j = next(r for r in read_rows() if r["candidate"] == "Jane Doe")
     assert j["company"] == "Acme" and j["role"] == "ML Engineer" and j["date"] == "Dec 20th"
+
+
+def test_middle_initial_does_not_duplicate(role):
+    data = json.loads((role / "codex_contacts.json").read_text(encoding="utf-8"))
+    data["contacts"][0]["name"] = "Jane Q. Doe"
+    (role / "codex_contacts.json").write_text(json.dumps(data), encoding="utf-8")
+    lc.log_role(role)
+    assert sum("Doe" in r["candidate"] and "Jane" in r["candidate"] for r in read_rows()) == 1

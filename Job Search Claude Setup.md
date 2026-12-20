@@ -88,7 +88,9 @@ Work through these phases in order. Don't start a phase until the one before it 
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{company}/postings/{id}` |
 | Workable | `https://apply.workable.com/api/v2/accounts/{account}/jobs/{shortcode}` |
 | Eightfold | `https://{host}/api/apply/v2/jobs/{id}?domain={company domain}` |
-| Oracle HCM | `https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id="{id}",siteNumber={site}` |
+| Oracle HCM | `https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id="{id}",siteNumber={site}` (built into `fetch_posting.py`; `siteNumber=CX_1` works for any job by id; pay and hybrid rules are in `requisitionFlexFields`) |
+
+`fetch_posting.py` supports Ashby, Greenhouse, Lever, Workday, SmartRecruiters and Oracle HCM; anything else falls back to HTML. When the ATS gives a legal entity or no employer name, pass `--company "Name"`; when the email domain is already known, pass `--domain x.com`.
 | iCIMS | Add `?in_iframe=1` to the job URL and strip the HTML |
 | Anything else | Fetch the HTML and strip tags |
 

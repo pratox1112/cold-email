@@ -35,6 +35,9 @@ import hunter_lookup as hl
 import millionverifier_verify as mv
 import zerobounce_verify as zb
 
+EMPLOYER_TYPES = ["big_tech", "large_company", "large_startup", "small_startup", "hospital_academic_lab",
+                  "hospital_enterprise", "university", "pharma_biotech", "gov_contractor", "government",
+                  "agency_staffing", "unknown"]  # docs/people-finder-system.md
 HUNTER_FIRST = {"university", "hospital_academic_lab", "hospital_enterprise", "pharma_biotech"}
 CATCH_ALL = {"catch-all", "catch_all", "accept_all", "accept-all"}
 COST = {"zerobounce": 1.0, "millionverifier": 1.0, "hunter_verify": 0.5, "hunter_find": 1.0, "apollo": 1.0}
@@ -447,7 +450,7 @@ def parse(argv=None):
     p.add_argument("--name", required=True)
     p.add_argument("--company", required=True)
     p.add_argument("--domain", required=True)
-    p.add_argument("--employer-type", required=True)
+    p.add_argument("--employer-type", required=True, choices=EMPLOYER_TYPES)
     p.add_argument("--date", required=True)
     p.add_argument("--published-email")
     p.add_argument("--published-source")

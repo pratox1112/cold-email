@@ -182,6 +182,9 @@ def detect(url: str) -> tuple[str, dict]:
         return "workday", {"host": host, "tenant": tenant, "site": site, "rest": "/".join(parts[i + 1:])}
     if host.endswith("smartrecruiters.com") and len(parts) >= 2:
         return "smartrecruiters", {"company": parts[0], "id": parts[1].split("-")[0]}
+    if host.endswith("oraclecloud.com") and "job" in parts and parts.index("job") + 1 < len(parts):
+        site = parts[parts.index("sites") + 1] if "sites" in parts and parts.index("sites") + 1 < len(parts) else ""
+        return "oracle", {"host": host, "site": site, "id": parts[parts.index("job") + 1]}
     return "html", {}
 
 
@@ -288,6 +291,28 @@ def fetch_lever(url: str, info: dict) -> dict:
     return j
 
 
+LEGAL_WORDS = {"inc", "inc.", "llc", "lp", "l.p.", "ltd", "ltd.", "limited", "corp", "corp.", "corporation",
+               "company", "co", "co.", "plc", "gmbh", "usa", "us", "u.s.", "na", "n.a."}
+
+
+def clean_workday_company(org: str | None, tenant: str) -> str:
+    """Workday often names the legal entity ('2100 NVIDIA USA', '4314 AstraZeneca Pharmaceuticals LP Company').
+
+    Prefer the words of that name that spell the tenant ('nvidia' -> 'NVIDIA', 'astrazeneca' -> 'AstraZeneca');
+    otherwise drop a leading entity code and trailing legal words.
+    """
+    if not org:
+        return tenant.title()
+    words = re.sub(r"^\d+\s+", "", org.strip()).split()
+    target = re.sub(r"[^a-z0-9]", "", tenant.lower())
+    for n in range(1, len(words) + 1):
+        if re.sub(r"[^a-z0-9]", "", "".join(words[:n]).lower()) == target:
+            return " ".join(words[:n])
+    while len(words) > 1 and words[-1].lower().strip(",") in LEGAL_WORDS:
+        words.pop()
+    return " ".join(words) or tenant.title()
+
+
 def fetch_workday(url: str, info: dict) -> dict:
     j = blank_job("workday", url)
     api = f"https://{info['host']}/wday/cxs/{info['tenant']}/{info['site']}/job/{info['rest']}"
@@ -299,12 +324,42 @@ def fetch_workday(url: str, info: dict) -> dict:
     if org.get("url"):
         j["website_sources"].append(("ats_company_website", org["url"]))
     j.update({
-        "company": org.get("name") or info["tenant"].title(), "title": p.get("title"),
+        "company": clean_workday_company(org.get("name"), info["tenant"]), "title": p.get("title"),
         "location": p.get("location"), "remote": None, "workplace_type": p.get("remoteType"),
         "published": p.get("startDate"), "job_link": p.get("externalUrl") or url, "apply_link": p.get("externalUrl"),
         "req_id": p.get("jobReqId"), "job_id": p.get("jobReqId") or p.get("id"), "html": p.get("jobDescription", ""),
         "closed": not p.get("canApply", True), "closed_reason": None if p.get("canApply", True) else "canApply false",
     })
+    j["text"] = strip_html(j["html"])
+    return j
+
+
+def fetch_oracle(url: str, info: dict) -> dict:
+    """Oracle Cloud HCM candidate sites (public recruiting API; the site number doesn't matter for a job by id)."""
+    j = blank_job("oracle", url)
+    api = (f"https://{info['host']}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+           f'?expand=all&onlyData=true&finder=ById;Id="{info["id"]}",siteNumber=CX_1')
+    d, status = http_get(api, as_json=True)
+    items = (d or {}).get("items") or []
+    if not items:
+        j["closed"], j["closed_reason"] = True, f"Oracle API returned {status}"
+        return j
+    p = items[0]
+    flex = {(f.get("Prompt") or "").strip(): (f.get("Value") or "").strip() for f in p.get("requisitionFlexFields") or []}
+    parts = [p.get("ExternalDescriptionStr"), p.get("ExternalResponsibilitiesStr"), p.get("ExternalQualificationsStr")]
+    extra = "".join(f"<p><b>{k}:</b> {v}</p>" for k, v in flex.items()
+                    if k in ("Remote worker", "Compensation Detail", "Schedule Details") and v)
+    site = re.sub(r"[-_ ]?(US|USA|External|Careers?)$", "", info.get("site") or "", flags=re.I)
+    j.update({
+        "company": site.replace("-", " ").strip() or None, "title": p.get("Title"),
+        "location": p.get("PrimaryLocation"), "workplace_type": p.get("WorkplaceType") or flex.get("Remote worker"),
+        "remote": None, "published": p.get("ExternalPostedStartDate"), "job_link": url, "apply_link": url,
+        "req_id": p.get("Id"), "job_id": p.get("Id"), "compensation": flex.get("Compensation Detail") or None,
+        "department": p.get("JobFunction"), "html": "".join(x for x in parts if x) + extra,
+    })
+    title = (p.get("Title") or "").lower()
+    if not j["workplace_type"] or "hybrid" in title:
+        j["workplace_type"] = "Hybrid" if "hybrid" in title or "hybrid" in (j["html"] or "").lower()             else j["workplace_type"]
     j["text"] = strip_html(j["html"])
     return j
 
@@ -375,7 +430,7 @@ def fetch_html(url: str, info: dict) -> dict:
 
 
 FETCHERS = {"ashby": fetch_ashby, "greenhouse": fetch_greenhouse, "lever": fetch_lever, "workday": fetch_workday,
-            "smartrecruiters": fetch_smartrecruiters, "html": fetch_html}
+            "smartrecruiters": fetch_smartrecruiters, "oracle": fetch_oracle, "html": fetch_html}
 
 
 # ---------- company email domain ----------
@@ -607,13 +662,19 @@ def find_duplicates(job: dict, folder: Path | None, today: date, roles_dir: Path
 
 # ---------- main ----------
 
-def build(url: str, track: str, date_lbl: str | None, today: date | None = None) -> dict:
+def build(url: str, track: str, date_lbl: str | None, today: date | None = None,
+          company: str | None = None, domain: str | None = None) -> dict:
     today = today or date.today()
     ats, info = detect(url)
     job = FETCHERS[ats](url, info)
+    if company:  # the user's name for the employer beats whatever the ATS says
+        job["company"] = company
     job["source_url"] = url
     pub = parse_date(job.get("published"))
     dom = find_domain(job) if not job["closed"] or job.get("company") else {}
+    if domain:
+        dom = {**dom, "domain": domain.lower().strip(), "domain_confidence": "high",
+               "domain_note": "set by hand with --domain"}
     role = {
         "company": job.get("company"), "title": job.get("title"), "location": job.get("location"),
         "workplace_type": job.get("workplace_type"), "remote": job.get("remote"),
@@ -634,11 +695,13 @@ def main(argv=None) -> dict:
     p.add_argument("--date")
     p.add_argument("--force", action="store_true", help="write even if it looks like a duplicate")
     p.add_argument("--no-write", action="store_true", help="print the summary only")
+    p.add_argument("--company", help="employer name, when the ATS gives a legal entity or none")
+    p.add_argument("--domain", help="email domain, when it is already known (e.g. from published addresses)")
     a = p.parse_args(argv)
     if "linkedin.com" in a.url:
         sys.exit("LinkedIn job links can't be fetched; paste the company's own posting (ATS) link instead.")
     today = date.today()
-    res = build(a.url, a.track, a.date, today)
+    res = build(a.url, a.track, a.date, today, company=a.company, domain=a.domain)
     role = res["role"]
     roles_dir = C.ROOT / "roles"
     folder = roles_dir / role["date"] / safe_name(f"{role['company'] or 'Unknown'} - {role['title'] or 'Unknown'}")
