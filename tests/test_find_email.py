@@ -63,6 +63,11 @@ def tools(monkeypatch):
         calls.log.append(("apollo", kw.get("first")))
         return state["apollo"] or {"status": "not_found", "email": None, "cached": False}
     monkeypatch.setattr(ar, "reveal", a_reveal)
+
+    def g_find(name, domain):
+        state.setdefault("github_calls", []).append(name)  # kept apart from calls.log (the paid tools)
+        return state.get("github") or {"status": "not_found", "best": None}
+    monkeypatch.setattr(fe.gh, "find", g_find)
     return calls, state
 
 
@@ -105,7 +110,7 @@ def test_format_needs_two_examples(tools):
     calls, _ = tools
     out = run("--format", "first.last", "--format-evidence", "1", max_credits=0)
     assert not any(c[0] == "zb" for c in calls.log)
-    assert out["sources"][0]["status"] == "skipped_insufficient_evidence"
+    assert [x for x in out["sources"] if x["source"] != "github"][0]["status"] == "skipped_insufficient_evidence"
 
 
 def test_hunter_hit_for_hospital(tools):
@@ -206,7 +211,7 @@ def test_cap_stop_in_waterfall(monkeypatch):
     monkeypatch.setattr(zb, "credits", lambda: 0)
     out = run()  # real hunter/apollo functions; both capped, so no network call happens
     assert out["email"] is None and out["next_step"] == "linkedin_outreach"
-    assert {s["source"]: s["status"] for s in out["sources"]} == {"apollo": "cap_reached", "hunter": "cap_reached"}
+    assert {s["source"]: s["status"] for s in out["sources"] if s["source"] != "github"} == {"apollo": "cap_reached", "hunter": "cap_reached"}
 
 
 def test_verify_attempts_do_not_count_toward_cap():
@@ -329,3 +334,123 @@ def test_mv_error_hides_key(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         mv.credits()
     assert "TESTKEY" not in str(e.value)
+
+
+# ---------- zerobounce_only mode ----------
+
+def test_zb_only_never_calls_finders_or_other_verifiers(tools, mv_tool):
+    calls, state = tools
+    mv_calls, _ = mv_tool
+    state["apollo"] = {"status": "found", "email": "jane@acme.com", "email_status": "verified",
+                       "name": "Jane Doe", "cached": False}
+    out = run("--mode", "zerobounce_only")
+    assert out["email"] is None and calls.log == [] and mv_calls == []
+    assert any(s.get("status") == "skipped_zerobounce_only" for s in out["sources"])
+
+
+def test_zb_only_format_guess_verified_by_zerobounce(tools):
+    calls, state = tools
+    state["zb"]["jane.doe@acme.com"] = "valid"
+    out = run("--mode", "zerobounce_only", "--format", "first.last", "--format-evidence", "3")
+    assert out["email"] == "jane.doe@acme.com" and calls.log == [("zb", "jane.doe@acme.com")]
+
+
+def test_zb_only_out_of_credits_asks_user(tools, mv_tool, monkeypatch):
+    calls, state = tools
+    mv_calls, _ = mv_tool
+    monkeypatch.setattr(zb, "credits", lambda: 0)
+    out = run("--mode", "zerobounce_only", "--format", "first.last", "--format-evidence", "3")
+    assert out["email"] is None and out["next_step"] == "format_guess_needs_user_ok"
+    assert calls.log == [] and mv_calls == []  # no Hunter verify fallback, no MillionVerifier
+    assert out["unverified_candidates"][0]["email"] == "jane.doe@acme.com"
+
+
+def test_zb_only_published_email_spends_no_check(tools):
+    calls, _ = tools
+    out = run("--mode", "zerobounce_only", "--published-email", "jane@acme.com")
+    assert out["email"] == "jane@acme.com" and out["outcome"] == "published" and calls.log == []
+
+
+def test_mode_from_config(tools, monkeypatch):
+    calls, state = tools
+    monkeypatch.setattr(C, "load_config", lambda: {**CFG, "lookup_mode": "zerobounce_only"})
+    state["apollo"] = {"status": "found", "email": "jane@acme.com", "email_status": "verified",
+                       "name": "Jane Doe", "cached": False}
+    out = run()
+    assert out["mode"] == "zerobounce_only" and calls.log == []
+
+
+# ---------- free_first mode and the GitHub step ----------
+
+def test_github_email_accepted_free(tools):
+    calls, state = tools
+    state["github"] = {"status": "found", "best": "jdoe@acme.com", "source": "GitHub commits: acme/x (latest 2025-01-01)",
+                       "work_emails": [{"email": "jdoe@acme.com", "commits": 9}]}
+    out = run("--mode", "free_first")
+    assert out["email"] == "jdoe@acme.com" and out["outcome"] == "published_github"
+    assert calls.log == [] and out["credits_spent"] == 0
+
+
+def test_no_github_flag_skips_search(tools):
+    _, state = tools
+    run("--mode", "free_first", "--no-github")
+    assert "github_calls" not in state
+
+
+def test_free_first_falls_back_to_apis(tools):
+    calls, state = tools
+    state["apollo"] = {"status": "found", "email": "jane@acme.com", "email_status": "verified",
+                       "name": "Jane Doe", "cached": False}
+    out = run("--mode", "free_first")
+    assert out["email"] == "jane@acme.com" and out["outcome"] == "apollo"
+    assert any(s.get("status") == "no_email_falling_back_to_apis" for s in out["sources"])
+
+
+def test_free_first_format_verified_by_zerobounce_no_apis(tools):
+    calls, state = tools
+    state["zb"]["jane.doe@acme.com"] = "valid"
+    out = run("--mode", "free_first", "--format", "first.last", "--format-evidence", "3")
+    assert out["outcome"] == "format_verified" and calls.log == [("zb", "jane.doe@acme.com")]
+
+
+def test_free_first_unchecked_guess_gets_hunter_verify_before_finders(tools, mv_tool, monkeypatch):
+    calls, state = tools
+    mv_tool[1]["credits"] = 0
+    monkeypatch.setattr(zb, "credits", lambda: 0)
+    state["hunter_verify"]["jane.doe@acme.com"] = "valid"
+    out = run("--mode", "free_first", "--format", "first.last", "--format-evidence", "3")
+    assert out["email"] == "jane.doe@acme.com" and out["outcome"] == "format_verified"
+    assert calls.log == [("hunter_verify", "jane.doe@acme.com")]  # no finder spent
+
+
+def test_free_first_published_spends_nothing(tools):
+    calls, _ = tools
+    out = run("--mode", "free_first", "--published-email", "jane@acme.com")
+    assert out["outcome"] == "published" and calls.log == []
+
+
+def test_github_find_filters_to_work_domain(monkeypatch):
+    import requests
+    import github_emails as gh
+
+    def item(name, email, repo, date):
+        return {"commit": {"author": {"name": name, "email": email, "date": date}},
+                "repository": {"full_name": repo}}
+
+    class R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"items": [item("Jane Doe", "jdoe@acme.com", "acme/a", "2024-01-01T00:00:00Z"),
+                              item("Jane Doe", "jdoe@acme.com", "acme/b", "2025-03-01T00:00:00Z"),
+                              item("Jane Doe", "jane@gmail.com", "me/x", "2025-01-01T00:00:00Z"),
+                              item("Jane Doe", "123+jane@users.noreply.github.com", "me/y", "2025-01-01T00:00:00Z"),
+                              item("Janet Doe", "janet@acme.com", "acme/c", "2025-01-01T00:00:00Z")]}
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    out = gh.find("Jane Doe", "acme.com")
+    assert out["best"] == "jdoe@acme.com" and out["work_emails"][0]["commits"] == 2
+    assert out["work_emails"][0]["latest"] == "2025-03-01" and out["other_emails_ignored"] == 2
+    assert "gmail" not in json.dumps(out)

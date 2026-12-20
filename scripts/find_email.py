@@ -30,6 +30,7 @@ import unicodedata
 
 import apollo_reveal as ar
 import common as C
+import github_emails as gh
 import hunter_lookup as hl
 import millionverifier_verify as mv
 import zerobounce_verify as zb
@@ -38,6 +39,8 @@ HUNTER_FIRST = {"university", "hospital_academic_lab", "hospital_enterprise", "p
 CATCH_ALL = {"catch-all", "catch_all", "accept_all", "accept-all"}
 COST = {"zerobounce": 1.0, "millionverifier": 1.0, "hunter_verify": 0.5, "hunter_find": 1.0, "apollo": 1.0}
 VERIFIERS = [("zerobounce", zb), ("millionverifier", mv)]  # tried in order, each while it has credits
+MODES = ["free_first", "zerobounce_only", "full"]
+FREE_MODES = {"free_first", "zerobounce_only"}  # start with published emails + ZeroBounce-checked format guesses
 LOG_FIELDS = ["timestamp", "date", "company", "domain", "name", "employer_type", "email", "outcome",
               "verify_status", "credits_spent", "next_step", "sources_tried", "employment_confirmed"]
 
@@ -182,6 +185,7 @@ class Lookup:
         }
         self.catch_all_seen: dict[str, set] = {}
         self.has_credits: dict[str, bool] = {}
+        self.free_stage = a.mode in FREE_MODES
 
     # budget
     def can_spend(self, cost: float) -> bool:
@@ -213,10 +217,14 @@ class Lookup:
                 self.has_credits[name] = False
         return self.has_credits[name]
 
-    # verification: ZeroBounce, then MillionVerifier, while they have credits; else Hunter verify
+    # verification: ZeroBounce, then MillionVerifier, while they have credits; else Hunter verify.
+    # In the free stage (zerobounce_only, and free_first before its API fallback) only ZeroBounce is used.
     def verify(self, email: str) -> str | None:
         a = self.a
+        zb_only = self.free_stage
         for i, (name, mod) in enumerate(VERIFIERS):
+            if zb_only and name != "zerobounce":
+                break
             if a.dry_run:
                 if i > 0:
                     break  # a dry run only shows the first step
@@ -232,6 +240,9 @@ class Lookup:
                 self.spend(COST[name])
             self.note(source=name, email=email, status=r.get("status"))
             return norm_status(r.get("status"))
+        if zb_only:
+            self.note(source="verify", email=email, status="zerobounce_unavailable")
+            return None
         if self.can_spend(COST["hunter_verify"]):
             r = hl.api_verify(email, a.company, a.date, dry_run=a.dry_run)
             res = r.get("result") or {}
@@ -292,7 +303,9 @@ class Lookup:
             else:
                 # Published with the person's name, so it's accepted unless a verifier says invalid.
                 # Verification is optional (only if budget allows) and never blocks acceptance.
-                status = self.verify(e) if self.can_spend(COST["hunter_verify"]) else None
+                # zerobounce_only keeps its few checks for format guesses, which need them more.
+                status = (self.verify(e) if self.can_spend(COST["hunter_verify"])
+                          and a.mode not in FREE_MODES else None)
                 self.note(source="published", email=e, source_url=a.published_source, status=status,
                           other_domain=not domain_ok(e, a.domain))
                 if status == "invalid":
@@ -301,6 +314,18 @@ class Lookup:
                 else:
                     self.accept(e, "published", status)
                     return self.finish()
+
+        # 1b. public GitHub commits (free): an address at the company's domain, committed under the person's name
+        if not a.no_github and not a.dry_run:
+            try:
+                g = gh.find(a.name, a.domain)
+            except Exception as e:  # noqa: BLE001 - GitHub down or rate limited: just move on
+                g = {"status": "error", "best": None, "error": str(e)[:120]}
+            self.note(source="github", email=g.get("best"), status=g.get("status"), detail=g.get("source"))
+            if g.get("best"):
+                self.out["github_work_emails"] = g.get("work_emails")
+                self.accept(g["best"], "published_github", None)
+                return self.finish()
 
         # 2. format guess (needs 2+ examples: --format flags override, else the remembered format)
         if a.format:
@@ -313,7 +338,26 @@ class Lookup:
             if known and self.try_format(known[0], "format_memory", examples=known[1]):
                 return self.finish()
 
-        # 3. paid finders
+        # 3. paid finders (never in zerobounce_only mode)
+        if a.mode == "zerobounce_only":
+            self.note(source="finders", status="skipped_zerobounce_only")
+            return self.finish()
+        if a.mode == "free_first":
+            # The free stage found nothing: fall back to the API keys.
+            self.free_stage = False
+            self.note(source="free_stage", status="no_email_falling_back_to_apis")
+            # A format guess ZeroBounce couldn't check gets the next verifier first (cheaper than a finder).
+            for c in [c for c in self.out["unverified_candidates"]
+                      if c.get("status") is None and str(c.get("source", "")).startswith("format")]:
+                status = self.verify(c["email"])
+                c["status"] = status
+                if status == "valid":
+                    self.accept(c["email"], "format_verified", status)
+                    self.confirm_employment(c["source"], f"{c['email']} built from the domain's format, verified "
+                                                         "valid (mailbox exists, not catch-all)")
+                    return self.finish()
+                if status == "catch_all":
+                    self.catch_all_seen.setdefault(c["email"].lower(), set()).add("format")
         order = ["hunter", "apollo"] if a.employer_type in HUNTER_FIRST else ["apollo", "hunter"]
         for tool in order:
             cost = COST["hunter_find"] if tool == "hunter" else COST["apollo"]
@@ -357,8 +401,15 @@ class Lookup:
         return self.finish()
 
     def finish(self) -> dict:
+        self.out["mode"] = self.a.mode
         if not self.out["email"]:
-            self.out["next_step"] = "dry_run_plan_only" if self.a.dry_run else "linkedin_outreach"
+            unchecked = [c for c in self.out["unverified_candidates"] if c.get("status") is None]
+            if self.a.dry_run:
+                self.out["next_step"] = "dry_run_plan_only"
+            elif self.a.mode == "zerobounce_only" and unchecked:
+                self.out["next_step"] = "format_guess_needs_user_ok"  # ZeroBounce out: the user decides
+            else:
+                self.out["next_step"] = "linkedin_outreach"
         if not self.a.dry_run:
             log(self.a, self.out)
         return self.out
@@ -406,7 +457,18 @@ def parse(argv=None):
     p.add_argument("--apollo-id")
     p.add_argument("--max-credits", type=float, default=2)
     p.add_argument("--dry-run", action="store_true")
-    return p.parse_args(argv)
+    p.add_argument("--no-github", action="store_true", help="skip the public GitHub commit search")
+    p.add_argument("--mode", choices=MODES,
+                   help="free_first: published emails and ZeroBounce-checked format guesses, then the APIs only if "
+                        "that found nothing. zerobounce_only: never the APIs. full: APIs and every verifier. "
+                        "Default: config.json lookup_mode, else full.")
+    a = p.parse_args(argv)
+    if not a.mode:
+        try:
+            a.mode = C.load_config().get("lookup_mode", "full")
+        except SystemExit:
+            a.mode = "full"
+    return a
 
 
 def main(argv=None) -> dict:
