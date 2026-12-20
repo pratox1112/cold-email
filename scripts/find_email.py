@@ -31,13 +31,15 @@ import unicodedata
 import apollo_reveal as ar
 import common as C
 import hunter_lookup as hl
+import millionverifier_verify as mv
 import zerobounce_verify as zb
 
 HUNTER_FIRST = {"university", "hospital_academic_lab", "hospital_enterprise", "pharma_biotech"}
 CATCH_ALL = {"catch-all", "catch_all", "accept_all", "accept-all"}
-COST = {"zerobounce": 1.0, "hunter_verify": 0.5, "hunter_find": 1.0, "apollo": 1.0}
+COST = {"zerobounce": 1.0, "millionverifier": 1.0, "hunter_verify": 0.5, "hunter_find": 1.0, "apollo": 1.0}
+VERIFIERS = [("zerobounce", zb), ("millionverifier", mv)]  # tried in order, each while it has credits
 LOG_FIELDS = ["timestamp", "date", "company", "domain", "name", "employer_type", "email", "outcome",
-              "verify_status", "credits_spent", "next_step", "sources_tried"]
+              "verify_status", "credits_spent", "next_step", "sources_tried", "employment_confirmed"]
 
 
 # ---------- helpers ----------
@@ -179,7 +181,7 @@ class Lookup:
             "employment_confirmed": False, "employment_evidence": [], "format_learned": None,
         }
         self.catch_all_seen: dict[str, set] = {}
-        self.zb_has_credits: bool | None = None
+        self.has_credits: dict[str, bool] = {}
 
     # budget
     def can_spend(self, cost: float) -> bool:
@@ -201,24 +203,35 @@ class Lookup:
         self.out["employment_confirmed"] = True
         self.out["employment_evidence"].append({"source": source, "detail": detail})
 
-    # verification: ZeroBounce first while it has credits, else Hunter verify
+    def _verifier_ready(self, name: str, mod) -> bool:
+        """Whether a credit-based verifier has a key and credits left (checked once per lookup)."""
+        if name not in self.has_credits:
+            try:
+                self.has_credits[name] = mod.credits() > 0
+            except (Exception, SystemExit) as e:  # noqa: BLE001 - SystemExit = no key stored
+                self.note(source=name, error=str(e)[:120])
+                self.has_credits[name] = False
+        return self.has_credits[name]
+
+    # verification: ZeroBounce, then MillionVerifier, while they have credits; else Hunter verify
     def verify(self, email: str) -> str | None:
         a = self.a
-        if self.zb_has_credits is None and not a.dry_run:
-            try:
-                self.zb_has_credits = zb.credits() > 0
-            except Exception as e:  # noqa: BLE001
-                self.note(source="zerobounce", error=str(e)[:120])
-                self.zb_has_credits = False
-        if (self.zb_has_credits or a.dry_run) and self.can_spend(COST["zerobounce"]):
-            r = zb.validate(email, a.company, a.date, dry_run=a.dry_run)
+        for i, (name, mod) in enumerate(VERIFIERS):
+            if a.dry_run:
+                if i > 0:
+                    break  # a dry run only shows the first step
+            elif not self._verifier_ready(name, mod):
+                continue
+            if not self.can_spend(COST[name]):
+                continue
+            r = mod.validate(email, a.company, a.date, dry_run=a.dry_run)
             if r.get("status") == "no_credits":
-                self.zb_has_credits = False
-            else:
-                if not r.get("cached") and r.get("status") != "dry_run":
-                    self.spend(COST["zerobounce"])
-                self.note(source="zerobounce", email=email, status=r.get("status"))
-                return norm_status(r.get("status"))
+                self.has_credits[name] = False
+                continue
+            if not r.get("cached") and r.get("status") != "dry_run":
+                self.spend(COST[name])
+            self.note(source=name, email=email, status=r.get("status"))
+            return norm_status(r.get("status"))
         if self.can_spend(COST["hunter_verify"]):
             r = hl.api_verify(email, a.company, a.date, dry_run=a.dry_run)
             res = r.get("result") or {}
@@ -355,11 +368,21 @@ def log(a, out: dict) -> None:
     path = C.DATA / "email_lookups.csv"
     C.DATA.mkdir(parents=True, exist_ok=True)
     new = not path.exists()
+    if not new:  # an older file without the newer columns gets its header upgraded once
+        with path.open(newline="", encoding="utf-8") as f:
+            r = csv.DictReader(f)
+            old_rows, old_fields = list(r), r.fieldnames
+        if old_fields != LOG_FIELDS:
+            with path.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+                w.writeheader()
+                w.writerows({k: row.get(k, "") for k in LOG_FIELDS} for row in old_rows)
     with path.open("a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
         if new:
             w.writeheader()
         w.writerow({
+            "employment_confirmed": "Y" if out.get("employment_confirmed") else "N",
             "timestamp": C.now_iso(), "date": a.date, "company": a.company, "domain": a.domain, "name": a.name,
             "employer_type": a.employer_type, "email": out["email"] or "", "outcome": out["outcome"],
             "verify_status": out["verify_status"] or "", "credits_spent": out["credits_spent"],

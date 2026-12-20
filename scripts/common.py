@@ -20,6 +20,7 @@ KEY_SERVICES = {
     "hunter": "hunter-api-key",
     "apollo": "apollo-api-key",
     "zerobounce": "zerobounce-api-key",
+    "millionverifier": "millionverifier-api-key",
 }
 
 

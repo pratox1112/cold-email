@@ -50,7 +50,7 @@ Work through these phases in order. Don't start a phase until the one before it 
   ```
 - Set up Gmail API access (section 6.1). `credentials.json` and `token.json` live in `%USERPROFILE%\.cold-email\`, outside the repo. `config.json`, `data/`, `roles/` and `resumes/` are gitignored.
 - The user's step-by-step clicks are in `docs/gmail-setup.md`.
-- API keys (all free plans, stored with `scripts/set_key.py` in `keyring`): **Hunter** (`hunter-api-key`), **Apollo** (`apollo-api-key`, a Private master key) and **ZeroBounce** (`zerobounce-api-key`). Wiza is optional, a last resort only. All lookup scripts share the same guardrails: a ledger row before each call, caching, a per-company cap, `--dry-run`, and a check of the remaining quota.
+- API keys (all free plans, stored with `scripts/set_key.py` in `keyring`): **Hunter** (`hunter-api-key`), **Apollo** (`apollo-api-key`, a Private master key) **ZeroBounce** (`zerobounce-api-key`) and **MillionVerifier** (`millionverifier-api-key`). Wiza is optional, a last resort only. All lookup scripts share the same guardrails: a ledger row before each call, caching, a per-company cap, `--dry-run`, and a check of the remaining quota.
 - **Exit check:** `scripts/gmail_check.py` prints my Gmail address and the draft count.
 
 ### Phase 1: Drafts in Gmail
@@ -170,10 +170,14 @@ Use dated snippets (last ~6 months), company pages, or the company/title an emai
 **Codex-named people:** if `find_email.py` returns `employment_confirmed: true` (Apollo title at the company, a format-built address verified valid, or Hunter sources on the company's own site), that is the second source: no extra web searches. Web-search only for slots Codex didn't fill (usually the hiring manager).
 
 ### Record everything in `data/experiments.csv`
-One row per candidate per role:
-`date, company, role, req_id, candidate, title, method, query_variant, is_current, relevant (Y/N), picked (Y/N), email_found (Y/N), email_source, cost_credits, minutes_spent`
+One row per candidate per role, written by **`scripts/log_contacts.py <role folder> [--minutes N]`** after `make_draft.py` (and again after scheduling, so send times are picked up). It reads the role folder (`role.json`, `codex_contacts.json` for every candidate Codex named, `email_plan.json`, `drafts.json`) and the logs (`email_lookups.csv`, `contacts.csv`, `sent_log.csv`). Rerunning updates rows in place and never clears a filled value.
 
-Reply data is filled in later by `reply_tracker.py`.
+Columns: `date, company, role, req_id, role_url, ats, employer_type, track, candidate, title, contact_type, found_by, method, link_to_role, picked (Y/N), employment_confirmed, email_found (Y/N), email, email_source, verify_status, cost_credits, minutes_spent, draft_id, status, scheduled_for, sent_at, replied, bounced, reply_quality, notes, logged_at`
+
+- `found_by` is where the person first came from (`codex`, or the method code such as `B2`); `method` is the full chain (e.g. `codex+C6+apollo`).
+- Fill outcome columns by hand: `log_contacts.py --set "Jane Doe" --company "Acme" replied=Y reply_quality=positive`.
+- `log_contacts.py --summary` totals candidates, picks, emails, sends, replies and credits by method, source, employer type and contact type.
+- Reply data will be filled in by `reply_tracker.py` once it exists.
 
 ### How to score methods
 For each method, report:
@@ -200,12 +204,12 @@ At the end of Phase 3, propose a default pipeline as an **ordered list with stop
 1. **Free sources first:** the person's own published address (lab, faculty and team rosters, staff directories, paper corresponding-author emails via PubMed, GitHub READMEs, conference pages), then company-published aliases that fit outreach (e.g. founders@; not support, accommodations or bot inboxes).
 2. **Email format, if known:** if 2+ published addresses at the domain show the format, build the address and **verify it** (step 4). It goes in To only if it verifies as valid, or with my explicit OK, and it's marked `format-guess` in the report.
 3. **Email APIs, in this order, until one returns an address** (provider comparison: `docs/people-and-email-sources.md`):
-   - **Run it with `scripts/find_email.py`**, one picked person at a time: it applies steps 1–5 in order, logs to `data/email_lookups.csv`, and returns `next_step: linkedin_outreach` when nothing passes. The pieces: `hunter_lookup.py find|verify`, `apollo_reveal.py`, `zerobounce_verify.py`.
+   - **Run it with `scripts/find_email.py`**, one picked person at a time: it applies steps 1–5 in order, logs to `data/email_lookups.csv`, and returns `next_step: linkedin_outreach` when nothing passes. The pieces: `hunter_lookup.py find|verify`, `apollo_reveal.py`, `zerobounce_verify.py`, `millionverifier_verify.py`.
    - **Hunter Email Finder:** universities, hospitals, pharma, research orgs (it indexes public pages and shows its sources).
    - **Apollo / GetProspect:** companies (free monthly quotas).
    - **FullEnrich (paid, only when the free quotas are used up or returned nothing):** best coverage; it only charges when it finds a verified email.
    - **Wiza:** last resort only, run by hand (not part of `find_email.py`), when a LinkedIn URL from search results is the only identifier.
-4. **Verify** every address that didn't come back from its tool as `valid`, with ZeroBounce (100 free a month) or the finder's own verifier.
+4. **Verify** every address that didn't come back from its tool as `valid`. `find_email.py` tries, in order, each while it has credits: **ZeroBounce** (free monthly credits), **MillionVerifier** (100 free one-off credits, then cheap pay-as-you-go; `millionverifier-api-key`), then **Hunter verify** (0.5 credit). A verifier with no key stored or no credits is skipped.
 5. **Accept only when** it's a **work** email, status `valid`, and the matched name and company agree with the person. If the domain accepts any address (catch-all), accept it only if two independent sources give the same address. Otherwise leave To empty and put the person on the "reach out on LinkedIn" list.
 6. If a lookup finds nothing, retry **once** with a different input (name + domain, or the LinkedIn URL from search results).
 7. **Never put an unverified guess in To without my OK.** Mark every guess as unverified in the report.
@@ -331,8 +335,8 @@ If Apps Script doesn't work for some reason, Claude saves the drafts and gives m
 
 1. I send a job link with its track. You run `fetch_posting.py URL --track T` and tell me the flags and the email domain.
 2. I paste Codex's people table; you run `parse_codex.py --role-folder <folder>`, then check people (web search only for slots Codex missed).
-3. For each pick, `find_email.py` (stop searching once `employment_confirmed` is true). You write `email_plan.json`, run `build_drafts.py <folder>`, then `make_draft.py <folder>\drafts.json`.
+3. For each pick, `find_email.py` (stop searching once `employment_confirmed` is true). You write `email_plan.json`, run `build_drafts.py <folder>`, then `make_draft.py <folder>\drafts.json`, then `log_contacts.py <folder> --minutes N`.
 4. You report. I review the drafts in Gmail.
 5. I say "schedule for <time>"; you run `schedule_drafts.py` to label the drafts and confirm the times.
-6. After sending, you confirm against Sent. Weekly, you run reply tracking and update method scores.
+6. After sending, you confirm against Sent and rerun `log_contacts.py <folder>` to record send times. Weekly, you run reply tracking, record replies, and report `log_contacts.py --summary`.
 7. Corrections become memory.

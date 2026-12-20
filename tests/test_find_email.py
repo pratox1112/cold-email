@@ -1,4 +1,5 @@
 """find_email waterfall and the lookup scripts, with every HTTP call mocked (no network)."""
+import json
 import sys
 from pathlib import Path
 
@@ -220,3 +221,111 @@ def test_build_from_format():
     assert fe.build_from_format("first.last", "Dr. José García-López", "x.org") == "jose.lopez@x.org"
     assert fe.build_from_format("flast", "Jane Doe", "X.org") == "jdoe@x.org"
     assert fe.build_from_format("weird", "Jane Doe", "x.org") is None
+
+
+# ---------- MillionVerifier ----------
+
+import millionverifier_verify as mv  # noqa: E402
+
+
+@pytest.fixture
+def mv_tool(monkeypatch):
+    state = {"credits": 5, "status": {}}
+    calls = []
+    monkeypatch.setattr(mv, "credits", lambda: state["credits"])
+
+    def mv_validate(email, company="", date="", dry_run=False):
+        calls.append(email)
+        return {"email": email, "status": state["status"].get(email, "unknown"), "cached": False}
+    monkeypatch.setattr(mv, "validate", mv_validate)
+    return calls, state
+
+
+def test_mv_used_when_zerobounce_is_out(tools, mv_tool, monkeypatch):
+    calls, state = tools
+    mv_calls, mv_state = mv_tool
+    monkeypatch.setattr(zb, "credits", lambda: 0)
+    mv_state["status"]["jane.doe@acme.com"] = "valid"
+    out = run("--format", "first.last", "--format-evidence", "3")
+    assert out["email"] == "jane.doe@acme.com" and mv_calls == ["jane.doe@acme.com"]
+    assert not any(c[0] in ("zb", "hunter_verify") for c in calls.log)
+    assert any(s.get("source") == "millionverifier" for s in out["sources"])
+
+
+def test_mv_skipped_while_zerobounce_has_credits(tools, mv_tool):
+    calls, state = tools
+    mv_calls, _ = mv_tool
+    state["zb"]["jane.doe@acme.com"] = "valid"
+    run("--format", "first.last", "--format-evidence", "3")
+    assert mv_calls == []
+
+
+def test_hunter_verify_when_both_verifiers_out(tools, mv_tool, monkeypatch):
+    calls, state = tools
+    mv_calls, mv_state = mv_tool
+    monkeypatch.setattr(zb, "credits", lambda: 0)
+    mv_state["credits"] = 0
+    state["hunter_verify"]["jane.doe@acme.com"] = "valid"
+    out = run("--format", "first.last", "--format-evidence", "3")
+    assert mv_calls == [] and ("hunter_verify", "jane.doe@acme.com") in calls.log
+    assert out["email"] == "jane.doe@acme.com"
+
+
+def test_mv_missing_key_falls_through(tools, monkeypatch):
+    calls, state = tools
+    monkeypatch.setattr(zb, "credits", lambda: 0)
+
+    def no_key(s):
+        raise SystemExit("No millionverifier API key")
+    monkeypatch.setattr(C, "get_api_key", no_key)
+    state["hunter_verify"]["jane.doe@acme.com"] = "valid"
+    out = run("--format", "first.last", "--format-evidence", "3")
+    assert out["email"] == "jane.doe@acme.com" and ("hunter_verify", "jane.doe@acme.com") in calls.log
+
+
+@pytest.mark.parametrize("raw,mapped", [("ok", "valid"), ("catch_all", "catch-all"), ("catch-all", "catch-all"),
+                                        ("invalid", "invalid"), ("disposable", "invalid"), ("unknown", "unknown"),
+                                        ("unverified", "unknown"), (None, "unknown")])
+def test_mv_status_map(raw, mapped):
+    assert mv.map_status(raw) == mapped
+    assert fe.norm_status(mv.map_status(raw)) in ("valid", "catch_all", "invalid", "unknown")
+
+
+def test_mv_validate_caches_and_ledgers(monkeypatch):
+    import requests
+    seen = []
+
+    class R:
+        status_code = 200
+
+        def __init__(self, data):
+            self._d = data
+            self.text = json.dumps(data)
+
+        def json(self):
+            return self._d
+
+    def fake_get(url, params=None, timeout=None):
+        seen.append(url)
+        if url.endswith("/credits"):
+            return R({"credits": 99})
+        return R({"email": params["email"], "result": "ok", "subresult": "ok", "free": False, "role": False})
+    monkeypatch.setattr(requests, "get", fake_get)
+    r1 = mv.validate("Jane@Acme.com", "Acme", "Dec 20th")
+    r2 = mv.validate("jane@acme.com", "Acme", "Dec 20th")
+    assert r1["status"] == "valid" and not r1["cached"] and r2["cached"]
+    assert sum(not u.endswith("/credits") for u in seen) == 1
+    rows = (C.DATA / "millionverifier_ledger.csv").read_text(encoding="utf-8")
+    assert "verify_attempt" in rows and "TESTKEY" not in rows
+
+
+def test_mv_error_hides_key(monkeypatch):
+    import requests
+
+    class R:
+        status_code = 401
+        text = "bad key TESTKEY"
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    with pytest.raises(RuntimeError) as e:
+        mv.credits()
+    assert "TESTKEY" not in str(e.value)
