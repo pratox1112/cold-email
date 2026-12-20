@@ -167,6 +167,8 @@ LinkedIn is **one source among many**, not the default. Run **every method that 
 ### Verify each person is current
 Use dated snippets (last ~6 months), company pages, or the company/title an email lookup returns. Drop anyone who has moved on. Mark confidence: `high` (clear current evidence), `medium`, `low`.
 
+**Codex-named people:** if `find_email.py` returns `employment_confirmed: true` (Apollo title at the company, a format-built address verified valid, or Hunter sources on the company's own site), that is the second source: no extra web searches. Web-search only for slots Codex didn't fill (usually the hiring manager).
+
 ### Record everything in `data/experiments.csv`
 One row per candidate per role:
 `date, company, role, req_id, candidate, title, method, query_variant, is_current, relevant (Y/N), picked (Y/N), email_found (Y/N), email_source, cost_credits, minutes_spent`
@@ -327,10 +329,10 @@ If Apps Script doesn't work for some reason, Claude saves the drafts and gives m
 
 ## 10. Daily loop (summary)
 
-1. I send job links. You fetch, screen, pick a resume track.
-2. You find people using the current pipeline (all methods during Phase 3), verify them and log to `experiments.csv`.
-3. You find emails (free first, then Wiza), write drafts, validate them and save them to Gmail.
+1. I send a job link with its track. You run `fetch_posting.py URL --track T` and tell me the flags and the email domain.
+2. I paste Codex's people table; you run `parse_codex.py --role-folder <folder>`, then check people (web search only for slots Codex missed).
+3. For each pick, `find_email.py` (stop searching once `employment_confirmed` is true). You write `email_plan.json`, run `build_drafts.py <folder>`, then `make_draft.py <folder>\drafts.json`.
 4. You report. I review the drafts in Gmail.
-5. I say "schedule for <time>"; you label the drafts and confirm the times.
+5. I say "schedule for <time>"; you run `schedule_drafts.py` to label the drafts and confirm the times.
 6. After sending, you confirm against Sent. Weekly, you run reply tracking and update method scores.
 7. Corrections become memory.
