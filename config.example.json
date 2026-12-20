@@ -1,0 +1,17 @@
+{
+  "first_name": "FIRST",
+  "last_name": "LAST",
+  "gmail": "you@gmail.com",
+  "timezone": "America/New_York",
+  "resume_tracks": {
+    "DA": "resumes/DA.pdf",
+    "DE": "resumes/DE.pdf"
+  },
+  "word_count_min": 100,
+  "word_count_max": 190,
+  "caps_per_company_per_date": {
+    "wiza": 3,
+    "hunter": 3,
+    "apollo": 5
+  }
+}

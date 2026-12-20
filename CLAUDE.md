@@ -1,0 +1,13 @@
+@Job Search Claude Setup.md
+
+## Local conventions
+- Run scripts with the project venv: `.venv\Scripts\python.exe scripts\<name>.py`.
+- Personal settings are in `config.json` (gitignored). Template: `config.example.json`.
+- Gmail OAuth files live outside the repo in `%USERPROFILE%\.cold-email\` (`credentials.json`, `token.json`).
+- API keys are in Windows Credential Manager via `keyring` (service names `hunter-api-key`, `apollo-api-key`, `zerobounce-api-key`, and optional `wiza-api-key`). Set them with `scripts\set_key.py`; never ask for a key in chat.
+- `data/`, `roles/` and `resumes/` hold personal data and are gitignored. Never commit them.
+
+## Resume tracks (`resumes/<TRACK>.pdf`)
+**The user names the track (AI, DS, FDE or MLE) with each job link. Never pick it yourself.** If a job arrives without a track, ask for it; don't guess. What each track emphasises is in `CLAUDE.local.md` (gitignored).
+
+**Facts differ between tracks.** Emails may only use facts from the attached track's PDF. Read the attached PDF before writing each email.
