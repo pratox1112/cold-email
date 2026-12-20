@@ -1,0 +1,18 @@
+# Secrets (credentials and tokens live in %USERPROFILE%\.cold-email, but just in case)
+credentials.json
+token.json
+*.key
+.env
+
+# Personal data: never push to GitHub
+config.json
+CLAUDE.local.md
+data/
+roles/
+resumes/
+*.pdf
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/

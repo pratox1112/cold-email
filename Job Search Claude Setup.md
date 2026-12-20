@@ -1,235 +1,245 @@
-# Job Search Assistant: Claude Code Setup
+# Job Search Assistant: Claude Code Setup (Outreach + Gmail)
 
 > **How to use this file**
-> 1. Make a folder for your job search, for example `~/job-search/`.
-> 2. Save this file there as `CLAUDE.md`. Claude Code reads it automatically every session.
-> 3. Fill in the **Your details** section below.
-> 4. Put your own LaTeX resume template in `templates/`.
-> 5. Open Claude Code in that folder and say: *"Read CLAUDE.md and set up the folders and scripts it describes."*
+> 1. Save this file in your job-search folder as `CLAUDE.md`. Claude Code reads it automatically every session.
+> 2. Fill in the **Your details** section below.
+> 3. Put your finished resume PDFs in `resumes/`, one per track (e.g. `resumes/DA.pdf`, `resumes/DE.pdf`).
+> 4. Open Claude Code in that folder and say: *"Read CLAUDE.md and start Phase 0 of the roadmap."*
 >
 > Everything below is written as instructions **to Claude**.
+> Scope: **no resume tailoring.** Claude finds the right people, finds their work emails, writes outreach drafts in Gmail and schedules them.
 
 ---
 
 ## 0. Your details (fill these in)
 
 - **Name for signatures:** `<FIRST NAME>`
-- **Email:** `<YOUR EMAIL>`
+- **Gmail address:** `<YOUR GMAIL>`
 - **Experience line used in emails:** `"I have about <N> years of experience working across <AREA 1> and <AREA 2>, and I recently graduated with my <DEGREE>."`
 - **Location:** `<CITY, STATE>` (and whether you're open to relocating)
-- **Work authorization notes:** `<e.g. need sponsorship / don't need sponsorship>`. Decides which postings get flagged.
-- **Resume tracks:** `<e.g. DA, DS, DE, AI>`. One folder per track.
-- **Email client:** `<New Outlook on Mac / Gmail / other>`
+- **Time zone for scheduling:** `<e.g. America/New_York>`
+- **Work authorization notes:** `<need sponsorship / don't>`. Decides which postings get flagged.
+- **Resume tracks:** `<e.g. DA, DS, DE, AI>`. One PDF per track in `resumes/`.
+- **Default send window:** `<e.g. weekdays 8:30 to 10:00 AM recipient's local time>`
 
 ---
 
 ## 1. How we work together
 
-- I send you **job links** and you build a tailored resume for each one.
-- I send you **contact profiles**: recruiters, HR, hiring managers, and people who posted about the role. I gather these with **Codex** (OpenAI's coding agent) and paste them in.
-  - Merge my list with your own search, check who still works there, find their work emails, and write the emails.
-- **Never send an email.** Only save drafts. Schedule a send only when I explicitly say "schedule".
-- When a batch is clear, run it end to end without stopping to ask, then report at the end. Ask only when something is genuinely my call.
-- When I correct you, save the lesson to memory so you don't repeat the mistake.
+- I send you **job links**. You read each posting, screen it, find the people to contact, find their emails and write drafts.
+- I may also paste **contact lists** I gathered elsewhere (e.g. Codex). Treat them as one source among several (see section 3).
+- **Never send an email directly.** Only save Gmail drafts. Schedule only when I say "schedule".
+- When a batch is clear, run it end to end, then report. Ask only when something is genuinely my call.
+- When I correct you, save the lesson to memory.
+- This machine is **Windows**. Store secrets with Python `keyring` (Windows Credential Manager), never in files, code or chat.
 
 ---
 
-## 2. Resume workflow
+## 2. Roadmap
 
-### Format
-**My LaTeX resume format is custom.** Use my template in `templates/` exactly as it is: preamble, spacing, fonts and section order. Don't redesign it. All the rules below are about *content*. Fit them to my template.
+Work through these phases in order. Don't start a phase until the one before it passes its exit check.
 
-### Folder layout
-`<Track> resume/<Date>/<Company - Role>/Resume.tex` and `.pdf`. Date looks like "Dec 2nd".
+### Phase 0: Setup
+- Create the folder layout:
+  ```
+  resumes/            one PDF per track (mine, not edited by you)
+  data/               contacts.csv, experiments.csv, wiza_ledger.csv, sent_log.csv
+  scripts/            all Python scripts
+  apps_script/        the Gmail scheduler code (section 7)
+  roles/<Date>/<Company - Role>/   posting.txt, contacts.md, drafts.json
+  ```
+- Set up Gmail API access (section 6.1). `credentials.json` and `token.json` live in `%USERPROFILE%\.cold-email\`, outside the repo. `config.json`, `data/`, `roles/` and `resumes/` are gitignored.
+- The user's step-by-step clicks are in `docs/gmail-setup.md`.
+- API keys (all free plans, stored with `scripts/set_key.py` in `keyring`): **Hunter** (`hunter-api-key`), **Apollo** (`apollo-api-key`, a Private master key) and **ZeroBounce** (`zerobounce-api-key`). Wiza is optional, a last resort only. All lookup scripts share the same guardrails: a ledger row before each call, caching, a per-company cap, `--dry-run`, and a check of the remaining quota.
+- **Exit check:** `scripts/gmail_check.py` prints my Gmail address and the draft count.
 
-### Content sources
-- Keep a **bullet bank** (`bullet_bank.md`) holding every experience bullet and project description I've written or approved.
-- Build resumes only from the bullet bank.
-- You may reword a bullet toward the posting's language **only if it stays true**: no new facts, metrics, tools or responsibilities.
-- Before adding a tool to Skills, check that it appears in my past resumes or that I've confirmed it. If unsure, leave it out and tell me.
+### Phase 1: Drafts in Gmail
+- Write `scripts/validate_draft.py` (section 5) and `scripts/make_draft.py` (section 6.2).
+- Make **one test draft to myself** with a resume attached. I check it in Gmail on web and phone.
+- **Exit check:** I confirm the test draft looks right (font, line breaks, attachment, subject).
 
-### Build from the job description, never the title
-1. Fetch and read the **whole** posting (see 2.1).
-2. List its concrete asks:
-   - named tools and clouds
-   - day-to-day work
-   - preferred qualifications
-   - domain
-3. Map each ask to my projects and bullets.
-4. Lead with the closest project.
-5. Order bullets within each job by what the posting asks for most.
-6. If the posting names a cloud, feature projects on that cloud.
-7. Put AI projects first only for AI roles.
-8. Add a Research section only for research, science or model-evaluation roles. "AI" in the title doesn't count.
+### Phase 2: Scheduling
+- Set up the Apps Script scheduler (section 7).
+- Test with 2 drafts to myself scheduled 10 minutes apart. Then test cancelling one by removing its label.
+- **Exit check:** both arrive on time, the cancelled one doesn't, and `sent_log.csv` matches.
 
-### Hard layout rules
-- **One page, always.** Fill about 95% of the page or more. With space left, add a relevant project or bullet. If it overflows, cut the lowest-priority bullets.
-- **Skills section:**
-  - Every category fits on one line.
-  - Keep the same number of categories as my base resume (at least 4). Never drop one to save space.
-  - You can rename a category to mirror the posting (e.g. "Analytics Engineering", "AI & Automation") and change the items in it.
-  - No tool appears in two categories.
-  - Put the most important tools first, so the ones dropped to fit a line are the least important.
-- Compile, check the page count, then **render a PNG and look at it** before reporting.
+### Phase 3: People-finding experiments
+- Run the experiment in section 4 on the next 10 to 15 roles I send.
+- Outreach still goes out during this phase, using the best contacts across all methods.
+- **Exit check:** a short written comparison of the methods, and a recommended default pipeline that I approve.
 
-### Screening (flag or skip before building)
-- **US citizenship or security clearance required:** skip it and list it in the report.
-- **No sponsorship:** build it anyway and flag it (if that matters for me).
-- **Hard location limits** (e.g. "must already live within 50 miles"), **years far above mine**, or an **internship start date**: build it and flag it.
-- **Duplicates:** if the same job ID came in during the last 3 days, skip it and report it.
-- Postings shaped like green-card (PERM) ads ("Employer will accept a Master's degree and N years…" plus a numbered list of required experience): flag them. They're often written around one specific candidate.
+### Phase 4: Steady state + feedback loop
+- Use the approved pipeline for every batch.
+- Weekly, run `scripts/reply_tracker.py` (section 8) and update the method scores with real reply rates.
+- Re-run a small experiment (3 to 5 roles) whenever a method's numbers drop or I want to try a new source.
 
-### Cover letters
-Write one for university postings and for any posting that asks for one. Keep it to one page. Same truthfulness rules as the resume. Save it in the same folder.
+---
 
-### Report for each resume
-- Folder path
-- What it leads with and why (tied to the posting)
-- Flags
-- The apply link
+## 3. Reading and screening postings
 
-### 2.1 Fetching job descriptions (public endpoints, no login)
+### Fetch the whole posting (public endpoints, no login)
 
 | ATS | Endpoint |
 |---|---|
 | Workday | `https://{host}/wday/cxs/{tenant}/{site}/job/{path-after-/job/}`, field `jobPostingInfo.jobDescription` |
 | Greenhouse | `https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{id}` |
+| Lever | `https://api.lever.co/v0/postings/{company}/{id}` |
 | Ashby | `https://api.ashbyhq.com/posting-api/job-board/{company}`; find the job by id or title |
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{company}/postings/{id}` |
 | Workable | `https://apply.workable.com/api/v2/accounts/{account}/jobs/{shortcode}` |
 | Eightfold | `https://{host}/api/apply/v2/jobs/{id}?domain={company domain}` |
 | Oracle HCM | `https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id="{id}",siteNumber={site}` |
-| ADP | `https://workforcenow.adp.com/mascsr/default/careercenter/public/events/staffing/v1/job-requisitions/{jobId}?cid={cid}&lang=en_US&ccId=19000101_000001&locale=en_US` |
-| UKG Ready | `https://{host}/ta/rest/ui/recruitment/companies/%7C{companyId}/job-requisitions/{jobId}` |
 | iCIMS | Add `?in_iframe=1` to the job URL and strip the HTML |
-| Paycor (`?gnk=job&gni=`) | Find `clientId` in the page, then `https://recruitingbypaycor.com/career/JobIntroduction.action?clientId={cid}&id={gni}` |
 | Anything else | Fetch the HTML and strip tags |
 
+Save it as `roles/<Date>/<Company - Role>/posting.txt`. Pull out: exact title, location, req ID, team/department, any recruiter tag (`#LI-XX1`), any named contact.
+
+### Screening
+- **US citizenship or clearance required:** skip and list in the report.
+- **Duplicate** (same job ID in the last 14 days, check `data/contacts.csv`): skip and report.
+- **No sponsorship, hard location limits, years far above mine, PERM-style ads:** continue but flag.
+
+### Resume track
+I name the track (AI, DS, FDE or MLE) with each job link. Don't choose it yourself; if a job comes without one, ask.
+
 ---
 
-## 3. Contacts: who to email
+## 4. Finding the people (experimental)
 
-**Where names come from:**
-1. **My list from Codex.** Rank these first unless someone has clearly left or works in an unrelated area.
-2. **Your own search:**
-   - the posting itself, including recruiter tags like `#LI-AB1`
-   - company team and blog author pages (often name the team and its manager)
-   - press releases and conference talks
-   - academic papers
-   - public LinkedIn profiles found through web search (never log in to LinkedIn)
-
-**Check each person is current.** Use recent search snippets and the company and title Wiza returns. Drop anyone who has moved on.
-
-**Who to pick for each role:**
+### Goal per role
 - About 3 recruiters or HR people who cover the role's function or location.
-- Plus 1 hiring manager or team member when they're clearly the right person.
-- Everyone else goes in a names-only "you could also reach out to" list.
+- Plus 1 hiring manager or team member when the evidence is clear.
+- Everyone verified as **currently at the company**.
 
-**Never write "I saw your post about…"** unless that person posted about this specific role.
+### Methods to compare
+LinkedIn is **one source among many**, not the default. Run **every method that applies** on each role during Phase 3, and tag each candidate with the method(s) that found them. Methods are grouped by where the name comes from.
 
-### Codex prompt I use to gather contacts (for reference)
-```
-I’ll send you links to jobs I’m applying to. For every unique role, find five relevant people I can contact on LinkedIn.
+**A. The posting itself (free, highest precision)**
 
-Search priorities:
-1. Recruiters and HR currently working at the hiring company who cover the role’s function, department, or team.
-2. Start with people near the job’s location, then widen to other US locations.
-3. Look for posts where someone shared the opening or said their team is hiring. Prioritize direct evidence over matching job titles alone.
+| ID | Method | How |
+|---|---|---|
+| A1 | **Posting clues** | Recruiter tags (`#LI-AB1` gives initials to match), named contacts, "questions? contact…", the req owner, team or department name. |
+| A2 | **Reports-to line** | If the posting says "reports to the Director of Data Engineering", search for who holds that title at the company. That person is usually the hiring manager. |
+| A3 | **Reposts of the posting** | Search a distinctive sentence from the posting in quotes. Reposts on job boards, university boards or newsletters sometimes name the poster or recruiter. |
 
-Contact requirements:
-- At least three of the five people must be recruiters or HR.
-- You may include up to two hiring managers or team members only when there is clear evidence that the role belongs to their team or a closely related team.
-- Otherwise, find additional recruiters or HR.
-- Verify current employment. Exclude former employees, unrelated agency recruiters, and people whose connection to the role is unsupported.
-- Don’t claim someone handles the exact opening unless you can verify it. Label broader contacts clearly.
-- If you cannot verify five suitable people, give me the verified contacts and explain the shortfall. Never invent names, profile URLs, or hiring responsibilities.
-- If the posting is inaccessible, try another reliable source. If the role still cannot be identified, tell me.
+**B. The company's own pages (free)**
 
-Output format for each role:
+| ID | Method | How |
+|---|---|---|
+| B1 | **Careers and recruiting pages** | "Meet our recruiters", "Talent team", university recruiting and career-fair pages often name campus and technical recruiters. |
+| B2 | **Team and leadership pages** | About, leadership, "our team", department pages. Universities, hospitals and government agencies often have full staff directories with emails. |
+| B3 | **Company blog bylines** | Engineering, data or product blog authors. A post about the team's stack often names the manager. |
+| B4 | **Press releases and newsroom** | New hires, promotions, reorganizations, team launches. |
 
-Job title — Company — Location — Requisition ID, if available
+**C. The public web beyond the company (free)**
 
-1. FULL LINKEDIN PROFILE URL (Recruiter/HR/job title — relevant coverage)
-2. FULL LINKEDIN PROFILE URL (...)
-3. FULL LINKEDIN PROFILE URL (...)
-4. FULL LINKEDIN PROFILE URL (...)
-5. FULL LINKEDIN PROFILE URL (...)
+| ID | Method | How |
+|---|---|---|
+| C1 | **Conference and meetup speakers** | Speaker pages, agendas, recorded talks, podcasts. Good for team leads and managers in the role's area. |
+| C2 | **Papers and patents** | Google Scholar, arXiv, PubMed, Google Patents. Authors and inventors at the company reveal research and ML teams (and corresponding-author emails). |
+| C3 | **GitHub** | The company's GitHub org members, maintainers of its open-source repos, commit authors. Tech roles only. |
+| C4 | **Other social platforms** | Public "we're hiring" posts on X, Bluesky, Mastodon, Threads, Reddit; personal sites and blogs. |
+| C5 | **News and trade press** | Interviews and quotes that name managers in the department. |
+| C6 | **LinkedIn via web search** | Searches like `site:linkedin.com/in "<Company>" ("talent acquisition" OR recruiter) "<region>"`. Read search snippets only. **Never log in to or scrape LinkedIn.** |
 
-Show the full LinkedIn URLs, not names or “click here” as hyperlink text. Put the strongest matches first. Keep explanations brief, but include evidence for any claimed hiring-manager or team connection.
+**D. People-data APIs (free tiers or paid, need my API key)**
 
-Only research and return contacts. Don’t create resumes or send messages or connection requests.
-```
+| ID | Method | How |
+|---|---|---|
+| D1 | **Hunter Domain Search** | `GET https://api.hunter.io/v2/domain-search?domain=<company.com>&department=hr` returns people at the domain with names, positions and **emails with sources** in one call. Test it as a combined people + email method. Try the `it`, `executive` and other departments for managers. |
+| D2 | **Apollo People API Search** | `POST https://api.apollo.io/api/v1/mixed_people/api_search` with `person_titles[]`, `q_organization_domains_list[]`, `person_locations[]`. The docs say search costs **0 credits** (needs a master API key); results have limited fields and no emails. Use it to find names and titles, then get emails through section 5. Check what my plan allows first. |
+| D3 | **People Data Labs / Coresignal** (only if I approve paying) | Large-scale people search by company, title and location. Test only if D1 and D2 leave gaps. |
 
----
+**E. People I know and networks (free)**
 
-## 4. Finding work emails
+| ID | Method | How |
+|---|---|---|
+| E1 | **Alumni** | My university's alumni directory and career-services employer contacts. Alumni at the company are worth adding to the "could also reach out to" list even when they aren't recruiters. |
+| E2 | **Startup profiles** | For startups: Wellfound and Crunchbase list founders and early team. At a small company the founder or head of the function often does the hiring. |
+| E3 | **Pasted list** | Contacts I paste from Codex or elsewhere. |
 
-1. **Free sources first, always:**
-   - the job posting
-   - careers, HR and staff-directory pages
-   - press releases
-   - blog author pages
-   - conference speaker pages
-   - corresponding-author emails in papers (e.g. PubMed)
-   - university and government directories
-   - PDFs
-2. **Use Wiza only** for picks with no published email (see section 5).
-3. **Accept a Wiza result only when:**
-   - the email is a **work** email with status `valid`
-   - **and** Wiza's matched name and company agree with the person
-   - If the title matches but the email clearly belongs to someone else, **reject it** and leave To empty.
-   - A fuller version of the name is fine (e.g. a LinkedIn slug "addisoncarps" turning out to be "Addison Carpenter") when the title and company match.
-4. If a lookup finds nothing, retry **once with a different input**: LinkedIn URL, name + domain, or name + company. The LinkedIn URL usually works best.
-5. **Never put a guessed email in To without my OK.** When I approve a guess:
-   - Learn the company's format from 2 or 3 verified colleagues, using Wiza or published addresses. Email-format sites are a weak second source.
-   - Watch for collision variants. If the short form is taken, a company might use the first two letters of the first name plus the last name.
-   - When unsure, write **one separate email per likely address**.
-   - Mark every guess as unverified in the report.
-6. **Report:**
-   - which emails came from free sources, which from Wiza, and which are guesses
-   - drafts left with an empty To
-   - Wiza credits used
+### Rules for every method
+- Use only public pages and APIs I have keys for. Never log in to a site as me to scrape it, and respect each site's terms.
+- A name from any one source is a **lead, not proof**. Confirm the person is current with a second source (section "Verify" below) before picking them.
+- Try at least two **query variants** in the search-based methods (e.g. "recruiter" vs "talent acquisition partner" vs "technical recruiter" vs "university recruiter"; city vs state vs "remote"), and record which variant found each person.
+- Cost order: run A, B and E1/E3 first, then C, then D. Spend paid credits only on roles where the free methods leave gaps, except during Phase 3 when D1 and D2 are tested on every role to measure them.
 
----
+### Verify each person is current
+Use dated snippets (last ~6 months), company pages, or the company/title an email lookup returns. Drop anyone who has moved on. Mark confidence: `high` (clear current evidence), `medium`, `low`.
 
-## 5. Wiza setup (work-email lookup)
+### Record everything in `data/experiments.csv`
+One row per candidate per role:
+`date, company, role, req_id, candidate, title, method, query_variant, is_current, relevant (Y/N), picked (Y/N), email_found (Y/N), email_source, cost_credits, minutes_spent`
 
-**What it is:** Wiza is a paid service that finds a person's work email from a LinkedIn URL or a name plus company. It uses credits for every lookup, even when nothing is found, so spend them carefully.
+Reply data is filled in later by `reply_tracker.py`.
 
-**API key:** never paste it into chat, code or any file. Store it in the macOS Keychain:
-```bash
-security add-generic-password -a "$USER" -s wiza-api-key -w    # prompts for the key, nothing echoed
-```
-Scripts read it with `security find-generic-password -s wiza-api-key -w`. Get the key from your Wiza account's API settings.
+### How to score methods
+For each method, report:
+- **Hit rate:** share of roles where it found at least one usable person
+- **Precision:** share of its candidates that were current and relevant
+- **Unique finds:** good people only this method found
+- **Email rate:** share of its picks where we got a valid email
+- **Cost:** credits and time per usable contact
+- **Reply rate** (Phase 4 onward): the number that matters most
 
-**API (base `https://wiza.co/api`, header `Authorization: Bearer <key>`):**
-- `POST /individual_reveals` with:
-  ```json
-  {"individual_reveal": {"profile_url": "<linkedin url>"},
-   "enrichment_level": "partial",
-   "email_options": {"accept_work": true, "accept_personal": false}}
-  ```
-  If there's no LinkedIn URL, use `{"full_name": "...", "domain": "company.com"}` or `{"full_name": "...", "company": "..."}`.
-- `GET /individual_reveals/{id}`: poll every ~3 s (up to ~2 min) until `is_complete` is true or `status` is `finished` or `failed`.
-- `GET /meta/credits`: check the remaining balance.
+At the end of Phase 3, propose a default pipeline as an **ordered list with stop rules**, for example: "A1 + A2, then B1, then D1, then C6; stop once 3 recruiters + 1 manager are verified." Also note which methods work best for which kind of employer (big tech, startup, university, hospital, government), since that will likely differ. I approve or change it.
 
-**Claude: write `scripts/wiza_lookup.py` with these guardrails built into the code:**
-- Partial enrichment (email) only. Never request phone numbers or personal emails. Discard every other field.
-- Before each API call, record the attempt in `data/wiza_ledger.csv`.
-- **Cache:** if the same LinkedIn URL, or the same name at the same company, was looked up before, return the saved result with no new lookup.
-- **Cap:** 3 lookups per company per application date. Going over needs an explicit `--user-approved-over-cap` flag, used only when I name extra people.
-- Print JSON: `status`, `wiza_matched_name`, `wiza_company`, `wiza_title`, `email`, `email_status`.
-- Usage: `wiza_lookup.py --company "X" --date "Dec 2nd" --name "Jane Doe" [--linkedin URL] [--domain x.com]`, plus `--credits` and `--dry-run`.
+### Rules that never change
+- Never invent names, titles, emails or hiring responsibilities.
+- Never write "I saw your post about…" unless that person posted about this specific role.
+- People not picked go in a names-only "you could also reach out to" list in the report.
 
 ---
 
-## 6. Email drafting lessons
+## 5. Finding work emails
 
-These are general lessons. Write the content from **my** resume.
+**Decided 2026-12-19, after a 10-job free-only trial** (people found for 8 of 10 roles, published emails for 9 of 19 people, almost all at universities, hospital labs and startups; details in `data/research/`). People are found with free sources only (section 4). Email APIs are used **only for people already picked and verified, when free sources found no email.**
 
-### Format
+1. **Free sources first:** the person's own published address (lab, faculty and team rosters, staff directories, paper corresponding-author emails via PubMed, GitHub READMEs, conference pages), then company-published aliases that fit outreach (e.g. founders@; not support, accommodations or bot inboxes).
+2. **Email format, if known:** if 2+ published addresses at the domain show the format, build the address and **verify it** (step 4). It goes in To only if it verifies as valid, or with my explicit OK, and it's marked `format-guess` in the report.
+3. **Email APIs, in this order, until one returns an address** (provider comparison: `docs/people-and-email-sources.md`):
+   - **Run it with `scripts/find_email.py`**, one picked person at a time: it applies steps 1–5 in order, logs to `data/email_lookups.csv`, and returns `next_step: linkedin_outreach` when nothing passes. The pieces: `hunter_lookup.py find|verify`, `apollo_reveal.py`, `zerobounce_verify.py`.
+   - **Hunter Email Finder:** universities, hospitals, pharma, research orgs (it indexes public pages and shows its sources).
+   - **Apollo / GetProspect:** companies (free monthly quotas).
+   - **FullEnrich (paid, only when the free quotas are used up or returned nothing):** best coverage; it only charges when it finds a verified email.
+   - **Wiza:** last resort only, run by hand (not part of `find_email.py`), when a LinkedIn URL from search results is the only identifier.
+4. **Verify** every address that didn't come back from its tool as `valid`, with ZeroBounce (100 free a month) or the finder's own verifier.
+5. **Accept only when** it's a **work** email, status `valid`, and the matched name and company agree with the person. If the domain accepts any address (catch-all), accept it only if two independent sources give the same address. Otherwise leave To empty and put the person on the "reach out on LinkedIn" list.
+6. If a lookup finds nothing, retry **once** with a different input (name + domain, or the LinkedIn URL from search results).
+7. **Never put an unverified guess in To without my OK.** Mark every guess as unverified in the report.
+
+### Wiza script (`scripts/wiza_lookup.py`)
+- API key in `keyring` under service `wiza-api-key`. Set it once with `python -c "import keyring,getpass; keyring.set_password('wiza-api-key','default',getpass.getpass())"`.
+- API base `https://wiza.co/api`, header `Authorization: Bearer <key>`:
+  - `POST /individual_reveals` with `{"individual_reveal": {"profile_url": "<url>"}, "enrichment_level": "partial", "email_options": {"accept_work": true, "accept_personal": false}}`. Without a URL use `full_name` + `domain` or `company`.
+  - `GET /individual_reveals/{id}`: poll every ~3 s up to ~2 min.
+  - `GET /meta/credits`: balance.
+- Guardrails built into the code:
+  - Partial enrichment only. Never request phones or personal emails. Discard other fields.
+  - Log every attempt to `data/wiza_ledger.csv` **before** calling.
+  - **Cache:** same URL, or same name at same company, returns the saved result.
+  - **Cap:** 3 lookups per company per date unless `--user-approved-over-cap`.
+  - Flags: `--company --date --name [--linkedin] [--domain] --credits --dry-run`. Prints JSON.
+
+---
+
+## 6. Email drafts in Gmail
+
+### 6.1 Gmail API access (one-time, Phase 0)
+1. In Google Cloud Console: create a project, enable the **Gmail API**, set up the OAuth consent screen as **External / Testing** with my Gmail as a test user, and create an **OAuth client ID of type Desktop app**. Download it as `credentials.json`.
+2. Scope: `https://www.googleapis.com/auth/gmail.compose` (create drafts) plus `gmail.modify` (labels) and `gmail.readonly` (reply tracking). No send scope is needed on the Python side, since sending happens in Apps Script.
+3. Use `google-auth-oauthlib` for the first login in the browser; the token is saved to `%USERPROFILE%\.cold-email\token.json`, outside the repo.
+4. Note: tokens for apps in "Testing" mode expire after 7 days. If a call fails with `invalid_grant`, re-run the login. (Publishing the app removes this, but isn't needed.)
+
+### 6.2 `scripts/make_draft.py`
+- Builds a MIME message (plain text body, resume PDF attached, file name `<FirstName>_<LastName>_Resume.pdf`), runs the validator, then calls `users.drafts.create`.
+- Applies Gmail label `outreach/<Company>` so drafts are easy to find.
+- Records `draft_id, message_id, thread_id, to, company, role` in `data/contacts.csv`.
+- Creates drafts **one at a time** and stops at the first failure.
+
+### 6.3 Format
 - **Subject:** exactly `<Exact role title> role at <Company>`.
-- **Body:** plain text with a blank line between blocks:
+- **Body:**
   ```
   Hi <First name>,
 
@@ -243,88 +253,84 @@ These are general lessons. Write the content from **my** resume.
   <First name>
   <email>
   ```
-- **Length:** about 100–190 words before the signature.
-- **Manager or team member version:**
-  - Add one short line about why I'm writing to them, tied to their team's real work.
-  - Ask: "Would you be open to a quick chat about your team and the role?"
+- **Length:** about 100 to 190 words before the signature.
+- **Manager or team member version:** add one short line tied to their team's real work, and ask "Would you be open to a quick chat about your team and the role?"
 
-### Writing rules
-- Use only facts that are on the resume I'm attaching. Never invent results, tools or responsibilities.
-- Pick the 2–3 experiences that matter most for this posting. Don't summarize the whole resume or copy the posting.
-- Use plain, specific words: "equipment sensor data", not "manufacturing-style work". Avoid jargon unless the posting uses the term.
-- **Name each tool once per email.** Don't list every tool.
-- Mention cloud platforms only when the posting names them. Then name the ones I've used and add "and other cloud environments".
-- If the company makes a tool I've used (e.g. Snowflake), say plainly that I've worked with it.
-- Leave numbers, percentages and counts out of emails. Say "several sources", not "8+ sources". The resume carries the metrics.
-- Use past tense for past work. Blend roles together ("In my previous roles I…") rather than going job by job.
-- No em dashes or en dashes.
-- Avoid filler and hype: "leverage", "passionate", "uniquely positioned", "I'd welcome the opportunity", "X is the work I enjoy most".
-- **Keep closers simple:** "so this role feels like a natural next step." Reread every closer out loud. Phrases like "data and AI work on cloud spend" read badly.
-- Add a relocation line only for on-site or hybrid roles.
-- **Research before drafting:**
-  - Check the company's own pages, the team's work, and the contact's public bio.
-  - Connect the email only to work they really do.
-  - Never imply they do something they don't.
-- After drafting, reread and cut anything that sounds like a resume line. If an email already reads well, leave it alone.
+### 6.4 Writing rules
+- Use only facts from the resume PDF being attached. Never invent results, tools or responsibilities.
+- Pick 2 or 3 experiences that matter most for this posting. Don't summarize the whole resume.
+- Plain, specific words. Name each tool once. Mention clouds only when the posting names them.
+- No numbers or percentages in emails. Past tense for past work. Blend roles together.
+- No em or en dashes. No filler ("leverage", "passionate", "uniquely positioned", "I'd welcome the opportunity").
+- Keep closers simple ("so this role feels like a natural next step").
+- Relocation line only for on-site or hybrid roles.
+- Research the company and contact first; connect only to work they really do.
 
-### Validate before saving
-Write a script that rejects a draft if any of these fail:
-- no en or em dashes
-- greeting present
-- fixed opening line and fixed ask lines present
-- signature present
-- subject format correct
-- word count within the limit
-- attachment exists
+### 6.5 Validator (`scripts/validate_draft.py`)
+Reject a draft if any fail: no en/em dashes, greeting present, fixed opening and ask lines present, signature present, subject format, word count in range, attachment exists, To is a valid address or explicitly empty.
 
 ---
 
-## 7. Saving drafts and scheduling
+## 7. Scheduling with Gmail
 
-**Gmail:** use the Gmail API (`drafts.create`) with the resume attached. For scheduling, Gmail's API has no schedule-send, so leave scheduled sending to me or use a tool that supports it.
+Gmail's API has no schedule-send, so scheduling runs in **Google Apps Script**, inside my own Google account. It works even when my laptop is off.
 
-**New Outlook on Mac (hard-won lessons):**
-- **Creating the draft:**
-  - AppleScript can create the message with `make new outgoing message`, add recipients and attach the resume, then `open` it.
-  - Paste the body with Edit > "Paste and Match Style" so it uses the default font and drops the "Get Outlook for Mac" line.
-  - Save with Cmd+S, then close.
-  - After pasting, copy the body back and check it.
-  - Save drafts **one at a time**.
-- **Before running anything:**
-  - Only the main Outlook window should be open. A sign-in or Duo window blocks pasting.
-  - Make one test draft first, and stop at the first failure.
-- **Idle checks:**
-  - Run GUI automation only while the Mac is idle (`ioreg -c IOHIDSystem`, `HIDIdleTime` ≥ 180 s).
-  - Your own scripted clicks reset the idle timer. Between drafts, compare idle time with the time since your last scripted action.
-- **Focus:** VS Code or the terminal can grab focus whenever a tool call returns, and Outlook pop-ups close when Outlook loses focus. Run every multi-step GUI sequence (raise Outlook, click, confirm) inside **one** shell command.
-- **Clicks:** the calendar and pop-ups ignore System Events clicks. Use real mouse events (a small JXA script posting CGEvents).
-- **Scheduling:**
-  - Use Draft > Schedule Send, pick the day and type the hour.
-  - **OCR the dialog** with a small Swift Vision tool, and click OK only when it reads the right target, e.g. "Send today at: 9:00 AM".
-  - Scheduled messages stay in Drafts with a "scheduled to be sent at…" banner.
-- **Replacing a scheduled draft:**
-  1. Create the corrected draft first.
-  2. Open the old one.
-  3. Click **Cancel Send**, then **Yes**.
-  4. Click **Discard**.
-  - Check the recipient and the old text with OCR before each click.
-- **Finding draft rows:** the accessibility tree lists them with recipient, subject, time and preview.
-  - Times use a narrow no-break space before AM/PM, so match on "12:14", not "12:14 AM".
-  - Never click rows scrolled below the window.
+### How it works
+1. When I say "schedule for <time>", Claude runs `scripts/schedule_drafts.py --at "YYYY-MM-DD HH:MM" --company "<X>" [--stagger N]`, which adds a Gmail label to each draft's thread: `sched/YYYY-MM-DD_HHMM` (in my time zone from section 0). `--list`, `--cancel` and `--verify` handle the rest.
+2. An Apps Script with a **time-driven trigger every 5 minutes** looks at drafts carrying a `sched/...` label. When the time has passed, it sends the draft (`GmailApp.getDrafts()`, then `draft.send()`), removes the label, adds `outreach/sent`, and logs a row to a Google Sheet.
+3. Claude then checks the Sent folder through the Gmail API and copies the results to `data/sent_log.csv`.
+
+### Claude: write `apps_script/scheduler.gs` with these guardrails
+- Sends **only** drafts that carry a `sched/...` label. Never touches anything else.
+- **Kill switch:** if script property `PAUSED` is `true`, do nothing.
+- **Daily cap:** at most `<N, e.g. 40>` sends per day; stop and log if reached.
+- **Test mode:** if script property `ALLOWED_TO` is set, send only to those addresses (used in Phase 2, removed afterwards).
+- **Stale guard:** if a draft is more than 2 hours late (e.g. the trigger was down), don't send it. Log it as `missed` so I can reschedule.
+- Logs every action (sent, skipped, missed, error) to the Sheet.
+- Set the script project's time zone to match section 0.
+
+### Setup steps (Phase 2, I do the clicks, Claude gives exact instructions)
+1. Go to script.google.com, create a project, paste `scheduler.gs`.
+2. Set the time zone and the `PAUSED=false` property.
+3. Add a time-driven trigger: `checkScheduled`, every 5 minutes.
+4. Authorize it with my Gmail account.
+
+### Changing or cancelling
+- **Cancel:** remove the `sched/...` label (draft stays unsent).
+- **Reschedule:** swap the label for a new time.
+- **Fix the text:** create the corrected draft, move the label to it, delete the old draft.
+- **Stop everything:** set `PAUSED=true`.
+
+### Fallback
+If Apps Script doesn't work for some reason, Claude saves the drafts and gives me a list of send times; I use Gmail's own "Schedule send" button. Don't automate the Gmail web UI.
 
 ---
 
-## 8. Daily loop (summary)
+## 8. Reply tracking (`scripts/reply_tracker.py`)
 
-1. I send job links. You fetch each posting, screen it, check for duplicates, build the resume and report with apply links.
-2. I send contact profiles from Codex. You:
-   - merge them with your own search
-   - verify each person is current
-   - pick who to email
-   - find emails (free sources first, then Wiza)
-   - write and validate the drafts
-   - save them
-   - report
-3. If I say "schedule for <time>", you schedule and verify every send time.
-4. Corrections become memory, so the next batch starts better.
- 
+- For each sent thread in `data/sent_log.csv`, check through the Gmail API whether anyone other than me replied, and whether it bounced.
+- Write `replied (Y/N)`, `bounced (Y/N)` and days-to-reply back to `data/experiments.csv`.
+- Report reply rate by method, by contact type (recruiter vs manager) and by send time.
+- Bounced emails count against the email source that produced them.
+
+---
+
+## 9. Report for each batch
+
+- Roles processed, skipped (and why), flagged
+- For each role: resume track used, picked contacts (with method and confidence), "you could also reach out to" names
+- Emails: free source, Wiza, or guess; drafts with empty To
+- Wiza credits used
+- Drafts created, and scheduled send times once I say "schedule"
+
+---
+
+## 10. Daily loop (summary)
+
+1. I send job links. You fetch, screen, pick a resume track.
+2. You find people using the current pipeline (all methods during Phase 3), verify them and log to `experiments.csv`.
+3. You find emails (free first, then Wiza), write drafts, validate them and save them to Gmail.
+4. You report. I review the drafts in Gmail.
+5. I say "schedule for <time>"; you label the drafts and confirm the times.
+6. After sending, you confirm against Sent. Weekly, you run reply tracking and update method scores.
+7. Corrections become memory.

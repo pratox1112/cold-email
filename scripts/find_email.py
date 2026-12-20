@@ -1,0 +1,287 @@
+"""Find and verify ONE picked person's work email, in the agreed order (setup file section 5).
+
+  1. Published email (from the person's own page, a directory, a paper...)  -> accepted as 'published'
+  2. Email-format guess, only with 2+ published addresses as evidence      -> accepted only if verified 'valid'
+  3. Paid finders: Hunter then Apollo for universities/hospitals/pharma, Apollo then Hunter otherwise
+  4. Verify anything not already 'valid' (ZeroBounce while it has credits, else Hunter verify)
+Accept: work email, status valid, matching name and domain. Catch-all only when two independent
+sources return the same address. Nothing else is ever returned as accepted.
+
+Usage:
+  find_email.py --name "Jane Doe" --company "Acme" --domain acme.com --employer-type large_startup --date "Dec 20th"
+                [--published-email x --published-source URL] [--format first.last --format-evidence 3]
+                [--linkedin URL] [--apollo-id ID] [--max-credits 2] [--dry-run]
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import unicodedata
+
+import apollo_reveal as ar
+import common as C
+import hunter_lookup as hl
+import zerobounce_verify as zb
+
+HUNTER_FIRST = {"university", "hospital_academic_lab", "hospital_enterprise", "pharma_biotech"}
+CATCH_ALL = {"catch-all", "catch_all", "accept_all", "accept-all"}
+COST = {"zerobounce": 1.0, "hunter_verify": 0.5, "hunter_find": 1.0, "apollo": 1.0}
+LOG_FIELDS = ["timestamp", "date", "company", "domain", "name", "employer_type", "email", "outcome",
+              "verify_status", "credits_spent", "next_step", "sources_tried"]
+
+
+# ---------- helpers ----------
+
+def _ascii(s: str) -> str:
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+
+
+def name_parts(name: str) -> tuple[str, str]:
+    toks = [re.sub(r"[^a-z]", "", t) for t in _ascii(name).replace("-", " ").split()]
+    toks = [t for t in toks if t and t not in {"dr", "mr", "ms", "mrs", "prof", "phd", "md", "jr", "sr", "ii", "iii"}]
+    if not toks:
+        return "", ""
+    return toks[0], toks[-1]
+
+
+def build_from_format(fmt: str, name: str, domain: str) -> str | None:
+    first, last = name_parts(name)
+    if not first or not last:
+        return None
+    local = {
+        "first.last": f"{first}.{last}", "firstlast": f"{first}{last}", "first_last": f"{first}_{last}",
+        "first-last": f"{first}-{last}", "flast": f"{first[0]}{last}", "f.last": f"{first[0]}.{last}",
+        "first": first, "firstl": f"{first}{last[0]}", "first.l": f"{first}.{last[0]}",
+        "last.first": f"{last}.{first}", "lastf": f"{last}{first[0]}", "last": last,
+    }.get(fmt.lower().strip())
+    return f"{local}@{domain.lower()}" if local else None
+
+
+def domain_ok(email: str, domain: str) -> bool:
+    d = email.rsplit("@", 1)[-1].lower()
+    domain = domain.lower()
+    return d == domain or d.endswith("." + domain) or domain.endswith("." + d)
+
+
+def name_ok(person: str, matched: str | None) -> bool:
+    """The tool's matched name must share the last name (or be absent: the tool matched on our input)."""
+    if not matched:
+        return True
+    _, last = name_parts(person)
+    return bool(last) and last in _ascii(matched)
+
+
+def norm_status(s: str | None) -> str | None:
+    if s is None:
+        return None
+    s = s.lower()
+    if s in CATCH_ALL:
+        return "catch_all"
+    if s == "verified":  # Apollo's word for a verified address
+        return "valid"
+    return s
+
+
+# ---------- the lookup ----------
+
+class Lookup:
+    def __init__(self, a):
+        self.a = a
+        self.out = {
+            "name": a.name, "company": a.company, "domain": a.domain, "employer_type": a.employer_type,
+            "email": None, "outcome": "none", "verify_status": None, "sources": [], "credits_spent": 0.0,
+            "unverified_candidates": [], "next_step": None,
+        }
+        self.catch_all_seen: dict[str, set] = {}
+        self.zb_has_credits: bool | None = None
+
+    # budget
+    def can_spend(self, cost: float) -> bool:
+        return self.out["credits_spent"] + cost <= self.a.max_credits + 1e-9
+
+    def spend(self, cost: float):
+        self.out["credits_spent"] = round(self.out["credits_spent"] + cost, 2)
+
+    def note(self, **kw):
+        self.out["sources"].append(kw)
+
+    def accept(self, email: str, outcome: str, status: str | None):
+        self.out.update({"email": email, "outcome": outcome, "verify_status": status, "next_step": "draft"})
+        return True
+
+    # verification: ZeroBounce first while it has credits, else Hunter verify
+    def verify(self, email: str) -> str | None:
+        a = self.a
+        if self.zb_has_credits is None and not a.dry_run:
+            try:
+                self.zb_has_credits = zb.credits() > 0
+            except Exception as e:  # noqa: BLE001
+                self.note(source="zerobounce", error=str(e)[:120])
+                self.zb_has_credits = False
+        if (self.zb_has_credits or a.dry_run) and self.can_spend(COST["zerobounce"]):
+            r = zb.validate(email, a.company, a.date, dry_run=a.dry_run)
+            if r.get("status") == "no_credits":
+                self.zb_has_credits = False
+            else:
+                if not r.get("cached") and r.get("status") != "dry_run":
+                    self.spend(COST["zerobounce"])
+                self.note(source="zerobounce", email=email, status=r.get("status"))
+                return norm_status(r.get("status"))
+        if self.can_spend(COST["hunter_verify"]):
+            r = hl.api_verify(email, a.company, a.date, dry_run=a.dry_run)
+            res = r.get("result") or {}
+            if not r.get("cached") and r.get("status") != "dry_run":
+                self.spend(COST["hunter_verify"])
+            status = res.get("status") if res else r.get("status")
+            self.note(source="hunter_verify", email=email, status=status)
+            return norm_status(status)
+        self.note(source="verify", email=email, status="skipped_no_budget")
+        return None
+
+    def consider(self, email: str, source: str, tool_status: str | None, matched_name: str | None) -> bool:
+        """Apply the acceptance rules to an address a tool returned. True if accepted."""
+        if C.is_personal(email):
+            self.note(source=source, email=None, status="personal_email_discarded")
+            return False
+        if not domain_ok(email, self.a.domain) or not name_ok(self.a.name, matched_name):
+            self.out["unverified_candidates"].append({"email": email, "source": source,
+                                                      "reason": "name or domain mismatch"})
+            return False
+        status = norm_status(tool_status)
+        if status != "valid":
+            status = self.verify(email) or status
+        if status == "valid":
+            return self.accept(email, source, status)
+        if status == "catch_all":
+            seen = self.catch_all_seen.setdefault(email.lower(), set())
+            seen.add(source)
+            if len(seen) >= 2:
+                return self.accept(email, "catch_all_two_sources", status)
+        self.out["unverified_candidates"].append({"email": email, "source": source, "status": status})
+        return False
+
+    def run(self) -> dict:
+        a = self.a
+        # 1. published
+        if a.published_email:
+            e = a.published_email.strip()
+            if C.is_personal(e):
+                self.note(source="published", status="personal_email_rejected")
+            else:
+                # Published with the person's name, so it's accepted unless a verifier says invalid.
+                # Verification is optional (only if budget allows) and never blocks acceptance.
+                status = self.verify(e) if self.can_spend(COST["hunter_verify"]) else None
+                self.note(source="published", email=e, source_url=a.published_source, status=status,
+                          other_domain=not domain_ok(e, a.domain))
+                if status == "invalid":
+                    self.out["unverified_candidates"].append({"email": e, "source": "published",
+                                                              "status": "invalid"})
+                else:
+                    self.accept(e, "published", status)
+                    return self.finish()
+
+        # 2. format guess (needs 2+ published addresses as evidence)
+        if a.format:
+            if (a.format_evidence or 0) < 2:
+                self.note(source="format", status="skipped_insufficient_evidence")
+            else:
+                guess = build_from_format(a.format, a.name, a.domain)
+                if not guess:
+                    self.note(source="format", status="unknown_format_or_name")
+                else:
+                    status = self.verify(guess)
+                    self.note(source="format", email=guess, status=status)
+                    if status == "valid":
+                        self.accept(guess, "format_verified", status)
+                        return self.finish()
+                    if status == "catch_all":
+                        self.catch_all_seen.setdefault(guess.lower(), set()).add("format")
+                    self.out["unverified_candidates"].append({"email": guess, "source": "format",
+                                                              "status": status})
+
+        # 3. paid finders
+        order = ["hunter", "apollo"] if a.employer_type in HUNTER_FIRST else ["apollo", "hunter"]
+        for tool in order:
+            cost = COST["hunter_find"] if tool == "hunter" else COST["apollo"]
+            if not self.can_spend(cost):
+                self.note(source=tool, status="skipped_no_budget")
+                continue
+            if tool == "hunter":
+                r = hl.api_find(a.company, a.date, a.domain, a.name, dry_run=a.dry_run)
+                if r.get("status") in ("cap_reached", "dry_run"):
+                    self.note(source="hunter", status=r["status"])
+                    continue
+                if not r.get("cached"):
+                    self.spend(cost)
+                res = r.get("result") or {}
+                email, tstatus, matched = res.get("email"), res.get("verification"), res.get("name")
+            else:
+                first, last = name_parts(a.name)
+                r = ar.reveal(a.company, a.date, apollo_id=a.apollo_id, first=first, last=last,
+                              domain=a.domain, dry_run=a.dry_run)
+                if r.get("status") in ("cap_reached", "dry_run"):
+                    self.note(source="apollo", status=r["status"])
+                    continue
+                if not r.get("cached"):
+                    self.spend(cost)
+                if r.get("personal_email_discarded"):
+                    self.note(source="apollo", status="personal_email_discarded")
+                email, tstatus, matched = r.get("email"), r.get("email_status"), r.get("name")
+            self.note(source=tool, email=email, status=tstatus or ("not_found" if not email else None))
+            if email and self.consider(email, tool, tstatus, matched):
+                return self.finish()
+
+        return self.finish()
+
+    def finish(self) -> dict:
+        if not self.out["email"]:
+            self.out["next_step"] = "dry_run_plan_only" if self.a.dry_run else "linkedin_outreach"
+        if not self.a.dry_run:
+            log(self.a, self.out)
+        return self.out
+
+
+def log(a, out: dict) -> None:
+    path = C.DATA / "email_lookups.csv"
+    C.DATA.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerow({
+            "timestamp": C.now_iso(), "date": a.date, "company": a.company, "domain": a.domain, "name": a.name,
+            "employer_type": a.employer_type, "email": out["email"] or "", "outcome": out["outcome"],
+            "verify_status": out["verify_status"] or "", "credits_spent": out["credits_spent"],
+            "next_step": out["next_step"],
+            "sources_tried": ";".join(f"{s.get('source')}:{s.get('status')}" for s in out["sources"]),
+        })
+
+
+def parse(argv=None):
+    p = argparse.ArgumentParser()
+    p.add_argument("--name", required=True)
+    p.add_argument("--company", required=True)
+    p.add_argument("--domain", required=True)
+    p.add_argument("--employer-type", required=True)
+    p.add_argument("--date", required=True)
+    p.add_argument("--published-email")
+    p.add_argument("--published-source")
+    p.add_argument("--format")
+    p.add_argument("--format-evidence", type=int, default=0)
+    p.add_argument("--linkedin")
+    p.add_argument("--apollo-id")
+    p.add_argument("--max-credits", type=float, default=2)
+    p.add_argument("--dry-run", action="store_true")
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> dict:
+    out = Lookup(parse(argv)).run()
+    C.print_json(out)
+    return out
+
+
+if __name__ == "__main__":
+    main()
