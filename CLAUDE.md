@@ -7,6 +7,7 @@
 - API keys are in Windows Credential Manager via `keyring` (service names `hunter-api-key`, `apollo-api-key`, `zerobounce-api-key`, `millionverifier-api-key`, and optional `wiza-api-key`). Set them with `scripts\set_key.py`; never ask for a key in chat.
 - `data/`, `roles/` and `resumes/` hold personal data and are gitignored. Never commit them.
 - Per job, in order: `fetch_posting.py URL --track T` → `parse_codex.py <pasted.md> --role-folder <folder>` → people checks (web search only for unfilled slots) → `find_email.py` per pick → write `email_plan.json` → `build_drafts.py <folder>` → `make_draft.py <folder>\drafts.json` → `log_contacts.py <folder> --minutes N` (experiment log) → `schedule_drafts.py` (only when I say "schedule"), then `log_contacts.py <folder>` again.
+- `config.json` `lookup_mode` controls `find_email.py`. Default `free_first`: published emails, public GitHub commits and ZeroBounce-checked format guesses first; API keys only when those find no email. Also `zerobounce_only` (never the APIs) and `full`. Say which mode is on in each report.
 - `data/email_formats.json` remembers each domain's email pattern; `find_email.py` applies it automatically at 2+ examples.
 
 ## Resume tracks (`resumes/<TRACK>.pdf`)

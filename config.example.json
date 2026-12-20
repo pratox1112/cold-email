@@ -15,5 +15,6 @@
     "wiza": 3,
     "hunter": 3,
     "apollo": 5
-  }
+  },
+  "lookup_mode": "free_first"
 }

@@ -114,7 +114,9 @@ def build_rows(folder: Path, minutes: float | None = None) -> list[dict]:
             "employer_type": lk.get("employer_type") or role_type,
             "candidate": full_name(src),
             "title": src.get("title") or cx.get("title") or "",
-            "contact_type": src.get("contact_type") or cx.get("contact_type") or "",
+            # drafts.json's contact_type is the ask used (recruiter/manager); the person's own type comes first
+            "contact_type": (src.get("plan_contact_type") or cx.get("contact_type") or src.get("contact_type")
+                             or ""),
             "found_by": "codex" if cx else (method.split("+")[0] if method else ""),
             "method": method,
             "link_to_role": cx.get("link_to_role") or "",
