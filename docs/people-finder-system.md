@@ -395,6 +395,8 @@ Keep the existing columns:
 
 `date, company, role, req_id, candidate, title, method, query_variant, is_current, relevant, picked, email_found, email_source, cost_credits, minutes_spent`
 
+> As built (2026-12-20): `scripts/log_contacts.py` writes this file; its actual columns are listed in the setup file, section 4.
+
 Append these new columns at the end, so old rows stay valid:
 
 | Column | Values |
