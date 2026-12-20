@@ -6,6 +6,8 @@
 - Gmail OAuth files live outside the repo in `%USERPROFILE%\.cold-email\` (`credentials.json`, `token.json`).
 - API keys are in Windows Credential Manager via `keyring` (service names `hunter-api-key`, `apollo-api-key`, `zerobounce-api-key`, and optional `wiza-api-key`). Set them with `scripts\set_key.py`; never ask for a key in chat.
 - `data/`, `roles/` and `resumes/` hold personal data and are gitignored. Never commit them.
+- Per job, in order: `fetch_posting.py URL --track T` → `parse_codex.py <pasted.md> --role-folder <folder>` → people checks (web search only for unfilled slots) → `find_email.py` per pick → write `email_plan.json` → `build_drafts.py <folder>` → `make_draft.py <folder>\drafts.json` → `schedule_drafts.py` (only when I say "schedule").
+- `data/email_formats.json` remembers each domain's email pattern; `find_email.py` applies it automatically at 2+ examples.
 
 ## Resume tracks (`resumes/<TRACK>.pdf`)
 **The user names the track (AI, DS, FDE or MLE) with each job link. Never pick it yourself.** If a job arrives without a track, ask for it; don't guess. What each track emphasises is in `CLAUDE.local.md` (gitignored).

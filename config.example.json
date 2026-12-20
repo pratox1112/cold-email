@@ -9,6 +9,8 @@
   },
   "word_count_min": 100,
   "word_count_max": 190,
+  "experience_line": "I recently finished my Master's in YOUR FIELD at YOUR SCHOOL",
+  "relocation_line": "I'm based in YOUR CITY and happy to relocate to {city}",
   "caps_per_company_per_date": {
     "wiza": 3,
     "hunter": 3,

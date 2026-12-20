@@ -7,6 +7,14 @@
 Accept: work email, status valid, matching name and domain. Catch-all only when two independent
 sources return the same address. Nothing else is ever returned as accepted.
 
+Format memory: every accepted address at the company domain teaches data/email_formats.json its pattern.
+With 2+ examples of one pattern, step 2 uses it automatically (before any paid finder); --format overrides.
+
+employment_confirmed (second source that the person works there) is true when:
+  Apollo matched the same person at an organization that fuzzy-matches the company (title recorded),
+  or a format-built address verified 'valid' (not catch-all),
+  or Hunter returned the address with sources on the company's own domain.
+
 Usage:
   find_email.py --name "Jane Doe" --company "Acme" --domain acme.com --employer-type large_startup --date "Dec 20th"
                 [--published-email x --published-source URL] [--format first.last --format-evidence 3]
@@ -16,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 import unicodedata
 
@@ -72,6 +81,81 @@ def name_ok(person: str, matched: str | None) -> bool:
     return bool(last) and last in _ascii(matched)
 
 
+# Patterns we learn and auto-apply (checked in this order; first match wins).
+LEARN_PATTERNS = ["first.last", "first_last", "f.last", "first.l", "firstlast", "flast", "firstl", "first", "last"]
+GENERIC_ORG_WORDS = {"inc", "llc", "ltd", "corp", "corporation", "co", "company", "the", "group", "holdings",
+                     "health", "labs", "lab", "ai", "technologies", "technology", "tech", "systems", "software",
+                     "solutions", "hq", "io"}
+
+
+def detect_pattern(email: str, name: str) -> str | None:
+    """Which known pattern produced this address's local part (None if it fits none)."""
+    if not email or "@" not in email:
+        return None
+    local, domain = email.lower().rsplit("@", 1)
+    for p in LEARN_PATTERNS:
+        if build_from_format(p, name, domain) == f"{local}@{domain}":
+            return p
+    return None
+
+
+def formats_path():
+    return C.DATA / "email_formats.json"
+
+
+def load_formats() -> dict:
+    p = formats_path()
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def learn_format(email: str, name: str, source: str) -> str | None:
+    """Record the pattern of an accepted address under its domain. Returns the pattern or None."""
+    pat = detect_pattern(email, name)
+    if not pat:
+        return None
+    domain = email.lower().rsplit("@", 1)[1]
+    data = load_formats()
+    d = data.setdefault(domain, {"pattern": None, "example_count": 0, "patterns": {}, "examples": []})
+    if any(x["email"] == email.lower() for x in d["examples"]):
+        return pat
+    d["examples"].append({"email": email.lower(), "pattern": pat, "source": source, "added": C.now_iso()})
+    d["patterns"][pat] = d["patterns"].get(pat, 0) + 1
+    best = max(d["patterns"].items(), key=lambda kv: kv[1])
+    d["pattern"], d["example_count"] = best
+    C.DATA.mkdir(parents=True, exist_ok=True)
+    formats_path().write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return pat
+
+
+def known_format(domain: str) -> tuple[str, int] | None:
+    """(pattern, examples) when the domain has 2+ examples of one pattern."""
+    d = load_formats().get(domain.lower())
+    if d and d.get("pattern") and d.get("example_count", 0) >= 2:
+        return d["pattern"], d["example_count"]
+    return None
+
+
+def _org_tokens(s: str | None) -> set[str]:
+    return {t for t in re.sub(r"[^a-z0-9 ]", " ", _ascii(s or "")).split() if t}
+
+
+def org_matches(org: str | None, company: str) -> bool:
+    """Fuzzy: 'Blossom' matches 'Blossom Health'. The shorter name's distinctive words must all appear."""
+    a, b = _org_tokens(org), _org_tokens(company)
+    if not a or not b:
+        return False
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    distinctive = short - GENERIC_ORG_WORDS
+    if not distinctive:
+        return short == long_
+    return distinctive <= long_ or "".join(sorted(short)) == "".join(sorted(long_))
+
+
+def _host(uri: str) -> str:
+    m = re.match(r"^[a-z]+://([^/:?#]+)", (uri or "").lower())
+    return m.group(1) if m else ""
+
+
 def norm_status(s: str | None) -> str | None:
     if s is None:
         return None
@@ -92,6 +176,7 @@ class Lookup:
             "name": a.name, "company": a.company, "domain": a.domain, "employer_type": a.employer_type,
             "email": None, "outcome": "none", "verify_status": None, "sources": [], "credits_spent": 0.0,
             "unverified_candidates": [], "next_step": None,
+            "employment_confirmed": False, "employment_evidence": [], "format_learned": None,
         }
         self.catch_all_seen: dict[str, set] = {}
         self.zb_has_credits: bool | None = None
@@ -108,7 +193,13 @@ class Lookup:
 
     def accept(self, email: str, outcome: str, status: str | None):
         self.out.update({"email": email, "outcome": outcome, "verify_status": status, "next_step": "draft"})
+        if not self.a.dry_run and domain_ok(email, self.a.domain):
+            self.out["format_learned"] = learn_format(email, self.a.name, outcome)
         return True
+
+    def confirm_employment(self, source: str, detail: str):
+        self.out["employment_confirmed"] = True
+        self.out["employment_evidence"].append({"source": source, "detail": detail})
 
     # verification: ZeroBounce first while it has credits, else Hunter verify
     def verify(self, email: str) -> str | None:
@@ -161,6 +252,23 @@ class Lookup:
         self.out["unverified_candidates"].append({"email": email, "source": source, "status": status})
         return False
 
+    def try_format(self, fmt: str, label: str, examples: int | None = None) -> bool:
+        """Build from a format and accept only a 'valid' verdict (catch-all never accepted from format alone)."""
+        guess = build_from_format(fmt, self.a.name, self.a.domain)
+        if not guess:
+            self.note(source=label, status="unknown_format_or_name")
+            return False
+        status = self.verify(guess)
+        self.note(source=label, email=guess, status=status, format=fmt, examples=examples)
+        if status == "valid":
+            self.accept(guess, "format_verified", status)
+            self.confirm_employment(label, f"{guess} built from {fmt} verified valid (mailbox exists, not catch-all)")
+            return True
+        if status == "catch_all":
+            self.catch_all_seen.setdefault(guess.lower(), set()).add("format")
+        self.out["unverified_candidates"].append({"email": guess, "source": label, "status": status})
+        return False
+
     def run(self) -> dict:
         a = self.a
         # 1. published
@@ -181,24 +289,16 @@ class Lookup:
                     self.accept(e, "published", status)
                     return self.finish()
 
-        # 2. format guess (needs 2+ published addresses as evidence)
+        # 2. format guess (needs 2+ examples: --format flags override, else the remembered format)
         if a.format:
             if (a.format_evidence or 0) < 2:
                 self.note(source="format", status="skipped_insufficient_evidence")
-            else:
-                guess = build_from_format(a.format, a.name, a.domain)
-                if not guess:
-                    self.note(source="format", status="unknown_format_or_name")
-                else:
-                    status = self.verify(guess)
-                    self.note(source="format", email=guess, status=status)
-                    if status == "valid":
-                        self.accept(guess, "format_verified", status)
-                        return self.finish()
-                    if status == "catch_all":
-                        self.catch_all_seen.setdefault(guess.lower(), set()).add("format")
-                    self.out["unverified_candidates"].append({"email": guess, "source": "format",
-                                                              "status": status})
+            elif self.try_format(a.format, "format"):
+                return self.finish()
+        else:
+            known = known_format(a.domain)
+            if known and self.try_format(known[0], "format_memory", examples=known[1]):
+                return self.finish()
 
         # 3. paid finders
         order = ["hunter", "apollo"] if a.employer_type in HUNTER_FIRST else ["apollo", "hunter"]
@@ -216,6 +316,10 @@ class Lookup:
                     self.spend(cost)
                 res = r.get("result") or {}
                 email, tstatus, matched = res.get("email"), res.get("verification"), res.get("name")
+                at_domain = [u for u in (res.get("sources") or []) if domain_ok("x@" + _host(u), a.domain)]
+                if email and at_domain and domain_ok(email, a.domain) and name_ok(a.name, matched):
+                    self.confirm_employment("hunter", f"Hunter found {email} on the company's own site: "
+                                            + ", ".join(at_domain[:3]))
             else:
                 first, last = name_parts(a.name)
                 r = ar.reveal(a.company, a.date, apollo_id=a.apollo_id, first=first, last=last,
@@ -228,6 +332,11 @@ class Lookup:
                 if r.get("personal_email_discarded"):
                     self.note(source="apollo", status="personal_email_discarded")
                 email, tstatus, matched = r.get("email"), r.get("email_status"), r.get("name")
+                if r.get("status") == "found" and matched and name_ok(a.name, matched) \
+                        and org_matches(r.get("organization"), a.company):
+                    self.out["apollo_title"] = r.get("title")
+                    self.confirm_employment("apollo", f"Apollo: {matched}, {r.get('title') or 'title unknown'} "
+                                            f"at {r.get('organization')}")
             self.note(source=tool, email=email, status=tstatus or ("not_found" if not email else None))
             if email and self.consider(email, tool, tstatus, matched):
                 return self.finish()
