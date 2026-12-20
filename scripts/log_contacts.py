@@ -48,8 +48,14 @@ def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def name_key(name: str | None) -> str:
+    """First and last name only, so 'Jane Q. Doe' and 'Jane Doe' match."""
+    parts = [w for w in C.norm((name or "").replace(".", " ")).split() if len(w) > 1]
+    return f"{parts[0]} {parts[-1]}" if len(parts) > 1 else " ".join(parts)
+
+
 def row_key(r: dict) -> tuple:
-    return C.norm(r.get("company")), C.norm(r.get("role")), C.norm(r.get("candidate"))
+    return C.norm(r.get("company")), C.norm(r.get("role")), name_key(r.get("candidate"))
 
 
 def codex_contacts(data) -> list[dict]:
@@ -82,24 +88,29 @@ def build_rows(folder: Path, minutes: float | None = None) -> list[dict]:
         "minutes_spent": "" if minutes is None else minutes,
     }
 
-    lookups = {}
-    for r in read_csv(C.DATA / "email_lookups.csv"):  # later rows win
+    lookups, spent = {}, defaultdict(float)
+    for r in read_csv(C.DATA / "email_lookups.csv"):  # later rows win; credits add up across all of them
         if C.norm(r.get("company")) == C.norm(company):
-            lookups[C.norm(r.get("name"))] = r
+            k = name_key(r.get("name"))
+            lookups[k] = r
+            try:
+                spent[k] += float(r.get("credits_spent") or 0)
+            except ValueError:
+                pass
     role_type = role.get("employer_type") or next(
         (r.get("employer_type") for r in lookups.values() if r.get("employer_type")), "")
     drafted = {}
     for r in read_csv(C.DATA / "contacts.csv"):
         if C.norm(r.get("company")) == C.norm(company) and C.norm(r.get("role")) == C.norm(title):
-            drafted[C.norm(f"{r.get('first_name', '')} {r.get('last_name', '')}")] = r
+            drafted[name_key(f"{r.get('first_name', '')} {r.get('last_name', '')}")] = r
     sent = {r["draft_id"]: r.get("sent_at", "") for r in read_csv(C.DATA / "sent_log.csv") if r.get("draft_id")}
 
     picked: dict[str, dict] = {}
     for c in plan.get("contacts", []):
-        picked[C.norm(full_name(c))] = c
+        picked[name_key(full_name(c))] = c
     for d in drafts.get("drafts", []):
-        picked[C.norm(full_name(d))] = {**picked.get(C.norm(full_name(d)), {}), **d}
-    codex_by = {C.norm(c.get("name")): c for c in codex if c.get("name")}
+        picked[name_key(full_name(d))] = {**picked.get(name_key(full_name(d)), {}), **d}
+    codex_by = {name_key(c.get("name")): c for c in codex if c.get("name")}
 
     rows = []
     for key in list(dict.fromkeys(list(picked) + list(codex_by))):
@@ -126,7 +137,7 @@ def build_rows(folder: Path, minutes: float | None = None) -> list[dict]:
             "email": email,
             "email_source": (p or {}).get("email_source") or lk.get("outcome") or "",
             "verify_status": lk.get("verify_status", ""),
-            "cost_credits": lk.get("credits_spent", ""),
+            "cost_credits": round(spent[key], 2) if lk else "",
             "draft_id": dr.get("draft_id", ""),
             "status": dr.get("status", ""),
             "scheduled_for": dr.get("scheduled_for", ""),

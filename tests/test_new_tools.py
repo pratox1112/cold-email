@@ -159,7 +159,7 @@ def test_lever_workday_smartrecruiters(web):
         "hiringOrganization": {"name": "Acme Corp", "url": "https://www.acme.com"}}
     routes["https://acme.com/"] = "Acme Corp home"
     r = fp.build("https://acme.wd5.myworkdayjobs.com/en-US/Ext/job/Boston/MLE_R1", "MLE", None, TODAY)["role"]
-    assert r["req_id"] == "R1" and r["domain"] == "acme.com" and r["company"] == "Acme Corp"
+    assert r["req_id"] == "R1" and r["domain"] == "acme.com" and r["company"] == "Acme"
     routes["https://api.smartrecruiters.com/v1/companies/Acme/postings/77"] = {
         "name": "FDE", "company": {"name": "Acme"}, "location": {"city": "Austin", "remote": False},
         "releasedDate": "2026-12-10T00:00:00Z", "refNumber": "REF7",
@@ -336,3 +336,36 @@ def test_parse_codex_writes_role_folder(tmp_path):
     pc.main([str(FIX / "codex_blossom_bare_table.md"), "--role-folder", str(folder)])
     data = json.loads((folder / "codex_contacts.json").read_text(encoding="utf-8"))
     assert len(data["contacts"]) == 5
+
+
+@pytest.mark.parametrize("org,tenant,expected", [
+    ("2100 NVIDIA USA", "nvidia", "NVIDIA"),
+    ("4314 AstraZeneca Pharmaceuticals LP Company", "astrazeneca", "AstraZeneca"),
+    ("Acme Widgets Inc.", "acmecareers", "Acme Widgets"),
+    (None, "acme", "Acme"),
+])
+def test_clean_workday_company(org, tenant, expected):
+    import fetch_posting as fp
+    assert fp.clean_workday_company(org, tenant) == expected
+
+
+def test_oracle_hcm_posting_and_overrides(web):
+    routes, _ = web
+    api = ('https://acme.fa.ocs.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails'
+           '?expand=all&onlyData=true&finder=ById;Id="555",siteNumber=CX_1')
+    routes[api] = {"items": [{
+        "Id": "555", "Title": "Data Science Analyst (Hybrid)", "PrimaryLocation": "Rochester, MN, United States",
+        "ExternalPostedStartDate": "2026-12-15T13:37:24+00:00", "WorkplaceType": "",
+        "ExternalDescriptionStr": "<p>Build models.</p><p>We will not sponsor visas for this position.</p>",
+        "ExternalQualificationsStr": "<p>Master's degree and 1 year of experience.</p>",
+        "requisitionFlexFields": [{"Prompt": "Compensation Detail", "Value": "$100,000 - $140,000 / year."},
+                                  {"Prompt": "Union Job", "Value": "No"}]}]}
+    url = "https://acme.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Acme-US/job/555"
+    assert fp.detect(url) == ("oracle", {"host": "acme.fa.ocs.oraclecloud.com", "site": "Acme-US", "id": "555"})
+    r = fp.build(url, "MLE", None, TODAY, company="Acme Health", domain="acme.edu")["role"]
+    assert r["ats"] == "oracle" and r["req_id"] == "555" and r["company"] == "Acme Health"
+    assert r["domain"] == "acme.edu" and r["domain_confidence"] == "high"
+    assert r["compensation"].startswith("$100,000") and r["flags"]["workplace"]["mode"] == "hybrid"
+    assert r["flags"]["work_authorization"]["no_sponsorship"]
+    plain = fp.build(url, "MLE", None, TODAY)["role"]
+    assert plain["company"] == "Acme"  # from the site name, "-US" dropped
