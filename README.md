@@ -42,7 +42,10 @@ cd cold-email
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m pytest -q          # all tests should pass; no network needed
+git config core.hooksPath hooks                 # turn on the privacy check before every commit
 ```
+
+The `hooks/pre-commit` check runs `scripts/check_private.py`. It reads the real names and emails in your gitignored `data/`, `roles/` and `config.json` and blocks any commit that contains them. If you fork this repo publicly, keep it on: contact names and emails should never be committed.
 
 ### 2. Your settings and resumes
 
