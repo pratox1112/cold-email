@@ -369,3 +369,25 @@ def test_oracle_hcm_posting_and_overrides(web):
     assert r["flags"]["work_authorization"]["no_sponsorship"]
     plain = fp.build(url, "MLE", None, TODAY)["role"]
     assert plain["company"] == "Acme"  # from the site name, "-US" dropped
+
+
+def test_clean_title_and_visa_field():
+    import fetch_posting as fp
+    assert fp.clean_title("Data Scientist – Scientific Data Integration  (Hybrid)") == \
+        "Data Scientist - Scientific Data Integration (Hybrid)"
+    assert fp.clean_title("ML Engineer—Platform") == "ML Engineer - Platform"
+    assert fp.clean_title("Cloud Engineer- Machine Learning") == "Cloud Engineer - Machine Learning"
+    assert fp.clean_title("Sr. ML-Ops Engineer") == "Sr. ML-Ops Engineer"  # hyphenated words untouched
+    f = fp.flags_for({"text": "Build pipelines.\n\nVISA Sponsorship:\nNo\nTravel Requirements:\n10%"}, TODAY)
+    assert f["work_authorization"]["no_sponsorship"] is True
+    f = fp.flags_for({"text": "Build pipelines.\n\nVISA Sponsorship:\nYes\n"}, TODAY)
+    assert f["work_authorization"]["no_sponsorship"] is False
+
+
+def test_check_private_flags_real_names_only():
+    import check_private as cp
+    terms = {"dana quill", "quill", "dquill@realco.com"}
+    lines = [("a.py", "contact Dana Quill"), ("b.py", "jane@acme.com"),
+             ("c.py", "mail dquill@realco.com"), ("d.py", "quilled is a different word")]
+    assert cp.find_leaks(lines, terms) == [("a.py", "dana quill"), ("a.py", "quill"),
+                                           ("c.py", "dquill@realco.com")]

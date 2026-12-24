@@ -81,12 +81,22 @@ def domain_ok(email: str, domain: str) -> bool:
     return d == domain or d.endswith("." + domain) or domain.endswith("." + d)
 
 
-def name_ok(person: str, matched: str | None) -> bool:
-    """The tool's matched name must share the last name (or be absent: the tool matched on our input)."""
+def name_ok(person: str, matched: str | None, email: str | None = None) -> bool:
+    """The tool's matched name must share the last name (or be absent: the tool matched on our input).
+
+    Some tools hide the surname ("Jane D"). That still counts when the first name matches, the initial matches
+    and the address the tool returned contains the full surname.
+    """
     if not matched:
         return True
-    _, last = name_parts(person)
-    return bool(last) and last in _ascii(matched)
+    first, last = name_parts(person)
+    m = _ascii(matched)
+    if last and last in m:
+        return True
+    toks = [t.strip(".") for t in m.split()]
+    local = _ascii((email or "").split("@")[0])
+    return (bool(first and last and email) and len(toks) >= 2 and toks[0] == first
+            and len(toks[-1]) == 1 and toks[-1] == last[0] and last in local)
 
 
 # Patterns we learn and auto-apply (checked in this order; first match wins).
@@ -262,7 +272,7 @@ class Lookup:
         if C.is_personal(email):
             self.note(source=source, email=None, status="personal_email_discarded")
             return False
-        if not domain_ok(email, self.a.domain) or not name_ok(self.a.name, matched_name):
+        if not domain_ok(email, self.a.domain) or not name_ok(self.a.name, matched_name, email):
             self.out["unverified_candidates"].append({"email": email, "source": source,
                                                       "reason": "name or domain mismatch"})
             return False
@@ -377,7 +387,7 @@ class Lookup:
                 res = r.get("result") or {}
                 email, tstatus, matched = res.get("email"), res.get("verification"), res.get("name")
                 at_domain = [u for u in (res.get("sources") or []) if domain_ok("x@" + _host(u), a.domain)]
-                if email and at_domain and domain_ok(email, a.domain) and name_ok(a.name, matched):
+                if email and at_domain and domain_ok(email, a.domain) and name_ok(a.name, matched, email):
                     self.confirm_employment("hunter", f"Hunter found {email} on the company's own site: "
                                             + ", ".join(at_domain[:3]))
             else:
@@ -392,7 +402,7 @@ class Lookup:
                 if r.get("personal_email_discarded"):
                     self.note(source="apollo", status="personal_email_discarded")
                 email, tstatus, matched = r.get("email"), r.get("email_status"), r.get("name")
-                if r.get("status") == "found" and matched and name_ok(a.name, matched) \
+                if r.get("status") == "found" and matched and name_ok(a.name, matched, email) \
                         and org_matches(r.get("organization"), a.company):
                     self.out["apollo_title"] = r.get("title")
                     self.confirm_employment("apollo", f"Apollo: {matched}, {r.get('title') or 'title unknown'} "

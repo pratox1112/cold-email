@@ -36,7 +36,12 @@ import common as C
 
 UA = {"User-Agent": "Mozilla/5.0 (compatible; job-posting-fetcher)"}
 TIMEOUT = 25
-TRACKS = ("AI", "DS", "FDE", "MLE")
+def tracks() -> list[str]:
+    """Resume track names from config.json (resume_tracks); the user names one with each job."""
+    try:
+        return list(C.load_config().get("resume_tracks") or {})
+    except SystemExit:
+        return []
 ATS_HOSTS = ("ashbyhq.com", "greenhouse.io", "lever.co", "myworkdayjobs.com", "myworkdaysite.com",
              "smartrecruiters.com", "workable.com", "bamboohr.com", "icims.com", "jobvite.com", "rippling.com",
              "gem.com", "dover.com", "wellfound.com", "ycombinator.com", "builtin.com", "indeed.com",
@@ -543,6 +548,11 @@ def flags_for(job: dict, today: date) -> dict:
     if auth:
         no_sponsor = any(re.search(r"(?i)(not|unable to|cannot|can't|won't|will not|no)\b[^.]{0,40}sponsor|"
                                    r"without[^.]{0,30}sponsorship", s) for s in auth)
+        # Workday field style: "VISA Sponsorship:" with "No" on the next line
+        field = re.search(r"(?i)visa\s+sponsorship\s*:?\s*\n?\s*(yes|no)\b", text)
+        if field:
+            auth.append(f"VISA Sponsorship: {field.group(1).title()}")
+            no_sponsor = no_sponsor or field.group(1).lower() == "no"
         f["work_authorization"] = {"text": auth, "no_sponsorship": no_sponsor}
 
     cit = [s[:220] for s in sents if re.search(
@@ -662,6 +672,15 @@ def find_duplicates(job: dict, folder: Path | None, today: date, roles_dir: Path
 
 # ---------- main ----------
 
+def clean_title(title: str | None) -> str | None:
+    """En and em dashes become plain hyphens (emails may not contain them) and spaces are collapsed."""
+    if not title:
+        return title
+    title = re.sub(r"\s*[–—]\s*", " - ", title)
+    title = re.sub(r"(?<=\w)-\s+|\s+-(?=\w)", " - ", title)  # "Engineer- ML" / "Engineer -ML"
+    return re.sub(r"\s+", " ", title).strip()
+
+
 def build(url: str, track: str, date_lbl: str | None, today: date | None = None,
           company: str | None = None, domain: str | None = None) -> dict:
     today = today or date.today()
@@ -669,6 +688,7 @@ def build(url: str, track: str, date_lbl: str | None, today: date | None = None,
     job = FETCHERS[ats](url, info)
     if company:  # the user's name for the employer beats whatever the ATS says
         job["company"] = company
+    job["title"] = clean_title(job.get("title"))
     job["source_url"] = url
     pub = parse_date(job.get("published"))
     dom = find_domain(job) if not job["closed"] or job.get("company") else {}
@@ -691,7 +711,8 @@ def build(url: str, track: str, date_lbl: str | None, today: date | None = None,
 def main(argv=None) -> dict:
     p = argparse.ArgumentParser()
     p.add_argument("url")
-    p.add_argument("--track", required=True, choices=TRACKS)
+    p.add_argument("--track", required=True, choices=tracks() or None,
+                   help="one of the resume_tracks names in config.json")
     p.add_argument("--date")
     p.add_argument("--force", action="store_true", help="write even if it looks like a duplicate")
     p.add_argument("--no-write", action="store_true", help="print the summary only")

@@ -37,7 +37,9 @@ def subject_for(role: str, company: str) -> str:
     return f"{role} role at {company}"
 
 
-def validate(d: dict, role: str, company: str, cfg: dict, attachment: Path | None) -> tuple[list, list]:
+def validate(d: dict, role: str, company: str, cfg: dict, attachment: Path | None,
+             subject: str | None = None) -> tuple[list, list]:
+    """subject: a per-role override (e.g. the subject an employer asks applicants to use)."""
     errors, warnings = [], []
     body = _straight(d.get("body", "")).replace("\r\n", "\n").strip()
     first = d.get("first_name", "").strip()
@@ -82,8 +84,11 @@ def validate(d: dict, role: str, company: str, cfg: dict, attachment: Path | Non
         warnings.append("To is empty (no verified email)")
     if attachment is None or not attachment.exists():
         errors.append(f"attachment not found: {attachment}")
-    if d.get("subject") and d["subject"] != subject_for(role, company):
-        errors.append(f"subject must be exactly '{subject_for(role, company)}'")
+    expected = subject or subject_for(role, company)
+    if d.get("subject") and d["subject"] != expected:
+        errors.append(f"subject must be exactly '{expected}'")
+    if "—" in expected or "–" in expected:
+        errors.append("subject contains an em or en dash")
     return errors, warnings
 
 
@@ -104,7 +109,7 @@ if __name__ == "__main__":
     att = ROOT / cfg["resume_tracks"].get(spec["resume_track"], "")
     bad = 0
     for i, d in enumerate(spec["drafts"]):
-        errs, warns = validate(d, spec["role"], spec["company"], cfg, att)
+        errs, warns = validate(d, spec["role"], spec["company"], cfg, att, spec.get("subject"))
         status = "FAIL" if errs else "OK"
         bad += bool(errs)
         print(f"[{i}] {d.get('first_name', '?')} <{d.get('to', '')}>: {status}")

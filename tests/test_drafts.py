@@ -62,3 +62,21 @@ def test_mime_has_attachment_and_plain_body(tmp_path):
     assert len(parts) == 1 and parts[0].get_filename() == "Alex_Kim_Resume.pdf"
     assert m.get_body(("plain",)).get_content().startswith("Hi X,")
     assert m["Subject"] == "Data Engineer role at Acme"
+
+
+def test_subject_override_accepted_only_when_given(tmp_path):
+    import validate_draft as vd
+    att = tmp_path / "r.pdf"
+    att.write_bytes(b"%PDF")
+    cfg = {"first_name": "Jane", "gmail": "jane@gmail.com", "word_count_min": 1, "word_count_max": 999}
+    role, company = "Research Specialist", "Acme"
+    body = (f"Hi Bob,\n\n{vd.OPENING.format(role=role, company=company)}\n\nSome words here.\n\n{vd.ASK_MANAGER}\n\n"
+            "Best,\nJane\njane@gmail.com")
+    d = {"to": "bob@acme.org", "first_name": "Bob", "contact_type": "manager", "body": body,
+         "subject": "Research Specialist Application - AI for Healthcare"}
+    errs, _ = vd.validate(d, role, company, cfg, att)
+    assert any("subject must be exactly" in e for e in errs)
+    errs, _ = vd.validate(d, role, company, cfg, att, "Research Specialist Application - AI for Healthcare")
+    assert not any("subject" in e for e in errs)
+    errs, _ = vd.validate({**d, "subject": "X \u2013 Y"}, role, company, cfg, att, "X \u2013 Y")
+    assert any("dash" in e for e in errs)

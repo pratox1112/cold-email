@@ -454,3 +454,26 @@ def test_github_find_filters_to_work_domain(monkeypatch):
     assert out["best"] == "jdoe@acme.com" and out["work_emails"][0]["commits"] == 2
     assert out["work_emails"][0]["latest"] == "2025-03-01" and out["other_emails_ignored"] == 2
     assert "gmail" not in json.dumps(out)
+
+
+@pytest.mark.parametrize("matched,email,ok", [
+    ("Dana Q", "dana.quill@example.com", True),
+    ("Dana Q.", "dquill@example.com", True),
+    ("Dana Q", "dana.quinn@example.com", False),      # initial fits but the address isn't their surname
+    ("Dina Q", "dana.quill@example.com", False),    # different first name
+    ("Dana Quill", None, True),
+    ("Dana Q", None, False),                              # no address to back the initial up
+])
+def test_name_ok_with_hidden_surname(matched, email, ok):
+    assert fe.name_ok("Dana Quill", matched, email) is ok
+
+
+def test_apollo_hidden_surname_second_source_on_catch_all(tools):
+    calls, state = tools
+    state["zb"]["dana.quill@acme.com"] = "catch-all"
+    state["apollo"] = {"status": "found", "email": "dana.quill@acme.com", "email_status": "verified",
+                       "name": "Dana Q", "organization": "Acme", "cached": False}
+    out = fe.Lookup(fe.parse(["--name", "Dana Quill", "--company", "Acme", "--domain", "acme.com",
+                              "--employer-type", "large_company", "--date", "Dec 20th", "--max-credits", "3",
+                              "--format", "first.last", "--format-evidence", "3", "--mode", "full"])).run()
+    assert out["email"] == "dana.quill@acme.com" and out["outcome"] == "apollo"
