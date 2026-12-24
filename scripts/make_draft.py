@@ -95,7 +95,7 @@ def main() -> None:
 
     role, company = spec["role"], spec["company"]
     attachment = ROOT / cfg["resume_tracks"].get(spec["resume_track"], "__missing__")
-    subject = subject_for(role, company)
+    subject = spec.get("subject") or subject_for(role, company)  # per-role override from email_plan.json
     items = list(enumerate(spec["drafts"]))
     if a.only is not None:
         items = [items[a.only]]
@@ -103,7 +103,7 @@ def main() -> None:
     # Validate everything first; nothing is created if any draft fails.
     failed = False
     for i, d in items:
-        errs, warns = validate(d, role, company, cfg, attachment)
+        errs, warns = validate(d, role, company, cfg, attachment, subject)
         for w in warns:
             print(f"[{i}] warning: {w}", file=sys.stderr)
         if errs:

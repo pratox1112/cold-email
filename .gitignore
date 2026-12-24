@@ -16,3 +16,17 @@ resumes/
 .venv/
 __pycache__/
 .pytest_cache/
+
+# Names and emails must never be public: block contact files wherever they appear
+*.csv
+*.jsonl
+*.eml
+*.mbox
+contacts*.md
+codex_contacts.json
+email_plan.json
+drafts.json
+role.json
+posting.txt
+email_formats.json
+.claude/

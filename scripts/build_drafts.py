@@ -8,6 +8,7 @@ email_plan.json (written by Claude per job, after reading the attached track's r
   "core": "One paragraph of track experiences only. No numbers, no dashes.",
   "closer": "Optional last sentence of the paragraph.",
   "relocation_city": "Optional; default is the first city in role.json location.",
+  "subject": "Optional; replaces '<role> role at <company>', e.g. when the posting names the subject to use.",
   "contacts": [
     {"name": "Jane Doe", "first_name": "Jane", "title": "Head of Engineering",
      "contact_type": "recruiter | hiring_manager | team_member | founder",
@@ -85,10 +86,12 @@ def build(folder: Path, cfg: dict) -> tuple[dict, list[dict]]:
         sys.exit("email_plan.json needs a 'core' paragraph")
     track = role.get("track")
     if not track:
-        sys.exit("role.json has no track; the user names it (AI, DS, FDE or MLE)")
+        sys.exit("role.json has no track; the user names one of the resume_tracks in config.json")
     attachment = C.ROOT / cfg["resume_tracks"].get(track, f"resumes/{track}.pdf")
     spec = {"company": role["company"], "role": role["title"], "date": role.get("date"), "resume_track": track,
             "req_id": role.get("req_id") or role.get("job_id"), "apply_link": role.get("apply_link"), "drafts": []}
+    if plan.get("subject"):  # e.g. the subject line an employer tells applicants to use
+        spec["subject"] = plan["subject"].strip()
     report = []
     hi = cfg.get("word_count_max", 190)
     lo = cfg.get("word_count_min", 100)
@@ -102,7 +105,7 @@ def build(folder: Path, cfg: dict) -> tuple[dict, list[dict]]:
              "plan_contact_type": c.get("contact_type"), "method": c.get("method", ""),
              "email_source": c.get("email_source", ""), "body": build_body(c, role, plan, cfg)}
         spec["drafts"].append(d)
-        errs, warns = validate(d, role["title"], role["company"], cfg, attachment)
+        errs, warns = validate(d, role["title"], role["company"], cfg, attachment, spec.get("subject"))
         words = len(d["body"][: d["body"].rfind("Best,")].split())
         report.append({"first_name": first, "to": d["to"], "words": words,
                        "words_to_cut": max(0, words - hi), "words_to_add": max(0, lo - words),
