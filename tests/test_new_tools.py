@@ -386,8 +386,39 @@ def test_clean_title_and_visa_field():
 
 def test_check_private_flags_real_names_only():
     import check_private as cp
-    terms = {"dana quill", "quill", "dquill@realco.com"}
+    terms = {"dana quill", "Quill", "Dana", "dquill@realco.com"}
     lines = [("a.py", "contact Dana Quill"), ("b.py", "jane@acme.com"),
-             ("c.py", "mail dquill@realco.com"), ("d.py", "quilled is a different word")]
-    assert cp.find_leaks(lines, terms) == [("a.py", "dana quill"), ("a.py", "quill"),
-                                           ("c.py", "dquill@realco.com")]
+             ("c.py", "mail dquill@realco.com"), ("d.py", "quilled is a different word"),
+             ("e.py", "a quill pen; @pytest.dana.thing"), ("f.py", "Dana S.")]
+    assert cp.find_leaks(lines, terms) == [("a.py", "Dana"), ("a.py", "Quill"), ("a.py", "dana quill"),
+                                           ("c.py", "dquill@realco.com"), ("f.py", "Dana")]
+
+
+def test_workable_posting(web):
+    routes, _ = web
+    routes["https://apply.workable.com/api/v2/accounts/acme/jobs/ABC123"] = {
+        "title": "Data Scientist", "shortcode": "ABC123", "state": "published", "workplace": "remote",
+        "published": "2026-12-15T00:00:00.000Z", "department": ["Data"],
+        "location": {"city": "", "region": None, "country": "United States"},
+        "description": "<p>Build risk models.</p>", "requirements": "<ul><li>Python and SQL.</li></ul>",
+        "benefits": "<p>Stock options.</p>"}
+    routes["https://apply.workable.com/api/v1/accounts/acme"] = {"name": "Acme Health", "url": "http://www.acme.com"}
+    url = "https://apply.workable.com/acme/j/ABC123"
+    assert fp.detect(url) == ("workable", {"account": "acme", "id": "ABC123"})
+    assert fp.detect("https://acme.workable.com/j/ABC123")[0] == "workable"
+    j = fp.fetch_workable(url, {"account": "acme", "id": "ABC123"})
+    assert j["company"] == "Acme Health" and j["title"] == "Data Scientist" and j["remote"] is True
+    assert j["location"] == "United States" and not j["closed"]
+    assert ("ats_company_website", "http://www.acme.com") in j["website_sources"]
+    assert "Python and SQL" in j["text"] and "Stock options" in j["text"]
+
+
+@pytest.mark.parametrize("text,required", [
+    ("Master’s degree or PhD in Computer Science or a related field.", False),
+    ("MS or PhD in Statistics.", False),
+    ("PhD in Machine Learning required.", True),
+    ("PhD preferred.", False),
+])
+def test_phd_flag(text, required):
+    import fetch_posting as fp
+    assert fp.flags_for({"text": text}, TODAY)["phd"]["required"] is required

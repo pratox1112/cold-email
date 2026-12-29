@@ -60,11 +60,21 @@ def private_terms():
         n = re.sub(r"\s+", " ", n).strip()
         if len(n) < 4:
             continue
-        terms.add(n.lower())
         parts = [p for p in re.split(r"[\s.]+", n) if p]
-        if len(parts) >= 2 and len(parts[-1]) >= 5:  # distinctive surnames on their own
-            terms.add(parts[-1].lower())
+        if len(parts) == 1:
+            terms.add(single(n))  # a lone first name: matched only as a capitalised word
+            continue
+        terms.add(n.lower())
+        if len(parts[-1]) >= 5:  # distinctive surnames on their own
+            terms.add(single(parts[-1]))
     return terms
+
+
+def single(word: str) -> str:
+    """Single words are kept capitalised and matched case-sensitively, so a contact named Hope
+    is caught in prose ("Hope") but not in code or ordinary words
+    ("pytest.hope", "hope")."""
+    return word[:1].upper() + word[1:].lower()
 
 
 def staged_text():
@@ -92,11 +102,17 @@ def tracked_text():
 
 
 def find_leaks(lines, terms):
+    """Full names and emails match in any case; single words (see single()) match only capitalised
+    and not as part of a dotted identifier."""
     leaks = []
     for path, line in lines:
         low = line.lower()
         for t in terms:
-            if re.search(r"(?<![\w])" + re.escape(t) + r"(?![\w])", low):
+            if " " in t or "@" in t:
+                hit = re.search(r"(?<![\w])" + re.escape(t.lower()) + r"(?![\w])", low)
+            else:
+                hit = re.search(r"(?<![\w.])" + re.escape(t) + r"(?![\w])", line)
+            if hit:
                 leaks.append((path, t))
     return sorted(set(leaks))
 

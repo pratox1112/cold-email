@@ -9,6 +9,9 @@ ATS support (all free public endpoints):
   Lever            api.lever.co/v0/postings/<company>/<id>
   Workday          <host>/wday/cxs/<tenant>/<site>/job/<location>/<slug>
   SmartRecruiters  api.smartrecruiters.com/v1/companies/<company>/postings/<id>
+  Oracle HCM       <host>/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails (job by id)
+  Workable         apply.workable.com/api/v2/accounts/<account>/jobs/<shortcode>  (company name and site from
+                   apply.workable.com/api/v1/accounts/<account>)
   anything else    the page itself (schema.org JobPosting if present, else text with tags stripped)
 
 Writes posting.txt and role.json, then prints a short JSON summary. Never fetches linkedin.com.
@@ -190,6 +193,10 @@ def detect(url: str) -> tuple[str, dict]:
     if host.endswith("oraclecloud.com") and "job" in parts and parts.index("job") + 1 < len(parts):
         site = parts[parts.index("sites") + 1] if "sites" in parts and parts.index("sites") + 1 < len(parts) else ""
         return "oracle", {"host": host, "site": site, "id": parts[parts.index("job") + 1]}
+    if host == "apply.workable.com" and "j" in parts and parts.index("j") + 1 < len(parts):
+        return "workable", {"account": parts[0], "id": parts[parts.index("j") + 1]}
+    if host.endswith(".workable.com") and host != "apply.workable.com" and "j" in parts[:-1]:
+        return "workable", {"account": host.split(".")[0], "id": parts[parts.index("j") + 1]}
     return "html", {}
 
 
@@ -394,6 +401,38 @@ def fetch_smartrecruiters(url: str, info: dict) -> dict:
     return j
 
 
+def fetch_workable(url: str, info: dict) -> dict:
+    """Workable's public candidate API (the same JSON its job pages load)."""
+    j = blank_job("workable", url)
+    j["job_id"] = info["id"]
+    base = "https://apply.workable.com/api"
+    d, status = http_get(f"{base}/v2/accounts/{info['account']}/jobs/{info['id']}", as_json=True)
+    if not d or not d.get("title"):
+        j["closed"], j["closed_reason"] = True, f"Workable API returned {status}"
+        return j
+    acct, _ = http_get(f"{base}/v1/accounts/{info['account']}", as_json=True)
+    acct = acct or {}
+    if acct.get("url"):
+        j["website_sources"].append(("ats_company_website", acct["url"]))
+    loc = d.get("location") or {}
+    parts = [d.get("description") or "", f"<h3>Requirements</h3>{d['requirements']}" if d.get("requirements") else "",
+             f"<h3>Benefits</h3>{d['benefits']}" if d.get("benefits") else ""]
+    wp = (d.get("workplace") or "").lower()
+    j.update({
+        "company": acct.get("name") or info["account"].replace("-", " ").title(), "title": d.get("title"),
+        "location": ", ".join(x for x in (loc.get("city"), loc.get("region"), loc.get("country")) if x) or None,
+        "workplace_type": wp.replace("_", " ").title() or None, "remote": True if wp == "remote" else d.get("remote"),
+        "published": d.get("published"), "job_id": d.get("shortcode") or info["id"],
+        "department": ", ".join(d.get("department") or []) or None,
+        "job_link": url, "apply_link": f"https://apply.workable.com/{info['account']}/j/{info['id']}/apply/",
+        "closed": d.get("state") not in (None, "published"),
+        "closed_reason": None if d.get("state") in (None, "published") else f"state {d.get('state')}",
+        "html": "".join(parts),
+    })
+    j["text"] = strip_html(j["html"])
+    return j
+
+
 def fetch_html(url: str, info: dict) -> dict:
     j = blank_job("html", url)
     page, status = http_get(url)
@@ -435,7 +474,8 @@ def fetch_html(url: str, info: dict) -> dict:
 
 
 FETCHERS = {"ashby": fetch_ashby, "greenhouse": fetch_greenhouse, "lever": fetch_lever, "workday": fetch_workday,
-            "smartrecruiters": fetch_smartrecruiters, "oracle": fetch_oracle, "html": fetch_html}
+            "smartrecruiters": fetch_smartrecruiters, "oracle": fetch_oracle, "workable": fetch_workable,
+            "html": fetch_html}
 
 
 # ---------- company email domain ----------
@@ -563,7 +603,8 @@ def flags_for(job: dict, today: date) -> dict:
 
     phd = [s for s in sents if re.search(r"(?i)\bph\.?\s?d\b|doctorate", s)]
     if phd:
-        req = any(not re.search(r"(?i)prefer|plus|bonus|nice|ideal|or equivalent|or (?:a )?master|a plus", s)
+        req = any(not re.search(r"(?i)prefer|plus|bonus|nice|ideal|or equivalent|or (?:a )?master|a plus"
+                                r"|master\W?s(?: degree)?(?: \([^)]*\))?,? or\b|\bm\.?s\.?,? or\b", s)
                   for s in phd)
         f["phd"] = {"required": req, "text": [s[:220] for s in phd]}
 
