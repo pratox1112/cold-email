@@ -176,7 +176,7 @@ Stop rule for every row: stop at the first address that passes the §7 acceptanc
 | **Catch-all, corroborated** | Verifier says catch-all/accept-all, **and** (two independent tools return the same address **or** it matches a format seen in ≥ 2 published colleague addresses) | **Yes, tagged `risky`.** At most 1 risky address per role. Watch bounces. |
 | **Catch-all, single source** | One tool only | **No.** Leave To empty or ask the user. |
 | **Unknown** | Verifier timed out or can't tell | No. Retry once later. |
-| **Guessed** | Built from a pattern | Only with explicit user OK (existing rule). Mark `unverified`. |
+| **Guessed** | Built from a pattern | Only with explicit user OK (existing rule). Label it `unverified`. |
 | **Invalid / role mismatch** (tool's matched name or company differs) | – | Never. |
 
 Guardrail: if the weekly hard-bounce rate goes over **3%**, drop "catch-all, corroborated" until the cause is found. Cold-email practice treats about 2% as the safe ceiling (vendor-cited).
